@@ -173,3 +173,28 @@
 .coop-ping-pill.bad,.coop-net-hud.bad{border-color:rgba(255,77,102,.75);color:#ff7a92}
 #coop-net-hud{position:fixed;top:calc(14px + var(--st));right:calc(var(--u) * 9 + 28px + var(--sr));display:flex;align-items:center;gap:6px;padding:4px 9px;background:rgba(3,10,11,.88);border:1px solid rgba(134,255,190,.48);font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.14em;color:#a8ffd6}
 #coop-net-hud i{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+
+/* VibeJam SDK Login & Championship Card */
+#vj-title-card{position:absolute;top:calc(62px + var(--st));right:calc(24px + var(--sr));z-index:5;width:min(272px,78vw);padding:10px 12px;background:rgba(5,14,18,.9);border:1px solid rgba(160,115,255,.55);border-left:3px solid #b46eff;font-family:var(--mono);display:flex;flex-direction:column;gap:7px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+#vj-title-card .vj-row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;letter-spacing:.14em}
+#vj-title-card .vj-mark{color:#d8b3ff;font-weight:700}
+#vj-title-card .vj-mark.on{color:#c8ff3d}
+#vj-title-card .vj-tag-wait,#vj-title-card .vj-id-pill,#vj-title-card .vj-lvl{font-size:10px;padding:2px 6px;border:1px solid rgba(180,110,255,.45);color:#e7d4ff;background:rgba(120,60,220,.16)}
+#vj-title-card .vj-prog-bar{height:4px;background:rgba(255,255,255,.12);overflow:hidden}
+#vj-title-card .vj-prog-bar i{display:block;height:100%;background:linear-gradient(90deg,#9b6bff,#c8ff3d)}
+#vj-title-card .vj-meta{font-size:10px;letter-spacing:.12em;color:#cde7dc}
+#vj-title-card .vj-actions{display:flex;gap:6px}
+#vj-title-card .vj-btn{flex:1;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.14em;padding:7px 10px;border:1px solid rgba(180,110,255,.65);background:rgba(130,70,240,.16);color:#f3e8ff;cursor:pointer;text-transform:uppercase;transition:all .15s}
+#vj-title-card .vj-btn:hover{background:#b46eff;color:#0b0416}
+#vj-title-card .vj-btn.primary{background:linear-gradient(90deg,#9b6bff,#c8ff3d);color:#090810;border-color:#c8ff3d}
+#vj-title-card .vj-btn.primary:hover{filter:brightness(1.1)}
+#vj-title-card .vj-btn.icon{flex:0 0 auto;width:32px;padding:7px 0;text-align:center}
+#vj-modal{position:fixed;inset:0;z-index:60;background:rgba(2,8,9,.82);display:none;align-items:center;justify-content:center;padding:16px}
+#vj-modal.on{display:flex}
+.vj-dialog{width:min(440px,92vw);padding:18px 20px;background:#061617;border:1px solid #b46eff;box-shadow:0 12px 36px rgba(0,0,0,.65);display:flex;flex-direction:column;gap:12px;font-family:var(--mono)}
+.vj-dlg-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;letter-spacing:.16em;color:#e7d4ff}
+.vj-close{background:transparent;border:1px solid rgba(255,120,120,.55);color:#ff9ea8;width:24px;height:24px;cursor:pointer;font-size:16px;line-height:1}
+.vj-dlg-desc{margin:0;font-size:12px;line-height:1.5;color:#d6f5e6;font-family:var(--sans)}
+.vj-dlg-err{min-height:14px;font-size:11px;color:#ff8f9e}
+.vj-dlg-actions{display:flex;gap:10px;justify-content:flex-end}
+.vj-review-btn{border-color:#c8ff3d!important;color:#c8ff3d!important}
