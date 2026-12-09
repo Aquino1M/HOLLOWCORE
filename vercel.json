@@ -1,19 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "",
-  "outputDirectory": "game",
-  "headers": [
-    {
-      "source": "/assets/(.*)",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=3600" }
-      ]
-    },
-    {
-      "source": "/(.*\\.html|assets/(i18n|shop|coop)\\.js)",
-      "headers": [
-        { "key": "Cache-Control", "value": "no-cache" }
-      ]
-    }
+  "rewrites": [
+    { "source": "/", "destination": "/game/index.html" },
+    { "source": "/assets/:path*", "destination": "/game/assets/:path*" },
+    { "source": "/favicon-32.png", "destination": "/game/favicon-32.png" },
+    { "source": "/favicon.svg", "destination": "/game/favicon.svg" }
   ]
 }
