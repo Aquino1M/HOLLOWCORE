@@ -1585,7 +1585,10 @@
         lv.fx.tracer?.(ev.fx, ev.fy, ev.fz, ev.ex, ev.ey, ev.ez, col, ev.gun === 'lance' ? 0.14 : 0.07);
         lv.fx.flash?.(ev.fx, ev.fy, ev.fz, 1.6, 1.0, 0.45, 5, 0.06);
         lv.fx.sparks?.(ev.ex, ev.ey, ev.ez, ev.nx || 0, ev.ny || 1, ev.nz || 0, 3, 5);
-        if (ev.hitWall) lv.fx.spawn?.('fx_spark', ev.ex, ev.ey, ev.ez, { scale: 0.45, rate: 1.1 });
+        if (ev.hitWall) {
+          lv.fx.spawn?.('fx_spark', ev.ex, ev.ey, ev.ez, { scale: 0.45, rate: 1.1 });
+          window.__HC_VFX?.addWallMark(ev.ex, ev.ey, ev.ez, ev.nx || 0, ev.ny || 0, ev.nz || 1, ev.gun === 'lance' ? 'scorch' : 'bullet');
+        }
         lv.sfx?.(ev.gun || 'hornet', ev.fx, ev.fz, 0.72);
       } else if (ev.type === 'peer_hit_foe' && isHost()) {
         let target = ev.nid ? lv.foes.find((f) => f.alive && f._netId === ev.nid) : null;
@@ -1605,16 +1608,18 @@
           } finally { applyingRemoteDamage = false; }
         }
       } else if (ev.type === 'peer_skill') {
-        const colMap = {
-          cryo_nova: [0.4, 1.25, 1.8], aegis_pulse: [0.4, 1.5, 1.0],
-          emp_shock: [0.95, 0.5, 1.8], orbital_strike: [1.8, 0.45, 0.75],
-          fury_boost: [1.8, 1.2, 0.35], overdrive: [0.5, 1.5, 1.3],
-          arc: [0.5, 1.2, 1.6], flare: [1.8, 0.7, 0.25], plasma_barrage: [1.8, 0.7, 0.25]
-        };
-        const c = colMap[ev.powerId] || [0.5, 1.3, 1.6];
-        lv.fx.flash?.(ev.x, 1.1, ev.z, c[0], c[1], c[2], 6.5, 0.3);
-        lv.fx.glitch?.(ev.x, ev.z, 1.8, c, 0.45);
-        lv.sfx?.(ev.powerId === 'flare' || ev.powerId === 'plasma_barrage' ? 'flare_throw' : 'arc', ev.x, ev.z, 0.75);
+        if (!window.__HC_VFX?.playPeerSpell?.(lv, ev.powerId, ev.x, ev.z, ev.yaw || 0, ev.slot || 0)) {
+          const colMap = {
+            cryo_nova: [0.4, 1.25, 1.8], aegis_pulse: [0.4, 1.5, 1.0],
+            emp_shock: [0.95, 0.5, 1.8], orbital_strike: [1.8, 0.45, 0.75],
+            fury_boost: [1.8, 1.2, 0.35], overdrive: [0.5, 1.5, 1.3],
+            arc: [0.5, 1.2, 1.6], flare: [1.8, 0.7, 0.25], plasma_barrage: [1.8, 0.7, 0.25]
+          };
+          const c = colMap[ev.powerId] || [0.5, 1.3, 1.6];
+          lv.fx.flash?.(ev.x, 1.1, ev.z, c[0], c[1], c[2], 6.5, 0.3);
+          lv.fx.glitch?.(ev.x, ev.z, 1.8, c, 0.45);
+          lv.sfx?.(ev.powerId === 'flare' || ev.powerId === 'plasma_barrage' ? 'flare_throw' : 'arc', ev.x, ev.z, 0.75);
+        }
       }
     }
   }

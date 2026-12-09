@@ -12,17 +12,17 @@
 
     overdrive: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gOd" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e3fff6"/><stop offset="50%" stop-color="#68ffc9"/><stop offset="100%" stop-color="#0b5446"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#061c18" stroke="#86ffbe" stroke-width="1.5"/><circle cx="32" cy="32" r="10" fill="url(#gOd)"/><path d="M32,10 L32,20 M32,44 L32,54 M10,32 L20,32 M44,32 L54,32 M16,16 L24,24 M40,40 L48,48 M48,16 L40,24 M24,40 L16,48" stroke="#c7fff0" stroke-width="2.5" stroke-linecap="round"/><circle cx="32" cy="32" r="5" fill="#ffffff"/></svg>`,
 
-    cryo_nova: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gCryo" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e8fbff"/><stop offset="50%" stop-color="#4dd8ff"/><stop offset="100%" stop-color="#0b4b78"/></linearGradient></defs><polygon points="32,5 55,18 55,46 32,59 9,46 9,18" fill="#071a2b" stroke="#6ee7ff" stroke-width="1.5"/><polygon points="32,10 49,32 32,54 15,32" fill="url(#gCryo)" opacity=".85"/><path d="M32,12 L32,52 M14,32 L50,32 M19,19 L45,45 M45,19 L19,45" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/><circle cx="32" cy="32" r="5" fill="#ffffff"/></svg>`,
+    cryo_nova: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gCryo" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f2fdff"/><stop offset="50%" stop-color="#52dfff"/><stop offset="100%" stop-color="#0b4b78"/></linearGradient></defs><polygon points="32,5 55,18 55,46 32,59 9,46 9,18" fill="#071a2b" stroke="#6ee7ff" stroke-width="1.5"/><polygon points="32,10 38,48 26,48" fill="url(#gCryo)" stroke="#ffffff" stroke-width="1"/><polygon points="18,22 28,50 18,50" fill="url(#gCryo)" opacity=".88"/><polygon points="46,22 46,50 36,50" fill="url(#gCryo)" opacity=".88"/><ellipse cx="32" cy="50" rx="18" ry="4" fill="none" stroke="#99f3ff" stroke-width="1.6"/></svg>`,
 
-    aegis_pulse: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gAe1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#b8ffec"/><stop offset="50%" stop-color="#22d4a6"/><stop offset="100%" stop-color="#0b4f4a"/></linearGradient></defs><polygon points="32,6 54,16 50,42 32,58 14,42 10,16" fill="#062223" stroke="#53f2c9" stroke-width="1.5"/><polygon points="32,9 51,18 47,40 32,54" fill="url(#gAe1)"/><polygon points="32,9 13,18 17,40 32,54" fill="#147c6d"/><path d="M28,22 h8 v6 h6 v8 h-6 v6 h-8 v-6 h-6 v-8 h6 z" fill="#eafff5"/></svg>`,
+    aegis_pulse: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gAe1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e3fff4"/><stop offset="50%" stop-color="#3bf0a8"/><stop offset="100%" stop-color="#094f3a"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#061d17" stroke="#53f2b6" stroke-width="1.5"/><polygon points="32,10 37,32 32,52 27,32" fill="url(#gAe1)" stroke="#ffffff" stroke-width="1"/><polygon points="17,18 24,35 19,49 14,34" fill="url(#gAe1)" opacity=".85"/><polygon points="47,18 50,34 45,49 40,35" fill="url(#gAe1)" opacity=".85"/><circle cx="32" cy="48" r="3" fill="#ffffff"/></svg>`,
 
-    plasma_barrage: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gPl1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffe88a"/><stop offset="50%" stop-color="#ff5a26"/><stop offset="100%" stop-color="#5c1008"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#210a06" stroke="#ff6f42" stroke-width="1.5"/><circle cx="19" cy="42" r="8" fill="url(#gPl1)" stroke="#ffd6a6" stroke-width="1.2"/><circle cx="32" cy="24" r="9" fill="url(#gPl1)" stroke="#fff0bd" stroke-width="1.3"/><circle cx="45" cy="42" r="8" fill="url(#gPl1)" stroke="#ffd6a6" stroke-width="1.2"/><circle cx="32" cy="24" r="3.5" fill="#ffffff"/></svg>`,
+    plasma_barrage: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gPl1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff6b8"/><stop offset="50%" stop-color="#ff6a1f"/><stop offset="100%" stop-color="#701305"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#210a06" stroke="#ff7a3c" stroke-width="1.5"/><path d="M24,52 L28,16 L36,16 L40,52 Z" fill="url(#gPl1)" opacity=".78"/><circle cx="32" cy="27" r="11" fill="url(#gPl1)" stroke="#ffe89c" stroke-width="1.4"/><circle cx="32" cy="27" r="4.5" fill="#ffffff"/><ellipse cx="32" cy="51" rx="17" ry="4.5" fill="none" stroke="#ffb04d" stroke-width="1.8"/></svg>`,
 
-    emp_shock: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gEmp" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e8ccff"/><stop offset="50%" stop-color="#9e4dff"/><stop offset="100%" stop-color="#2e0d66"/></linearGradient></defs><circle cx="32" cy="32" r="26" fill="#140826" stroke="#c084ff" stroke-width="1.5"/><circle cx="32" cy="32" r="18" fill="none" stroke="url(#gEmp)" stroke-width="4" stroke-dasharray="8 4"/><circle cx="32" cy="32" r="10" fill="url(#gEmp)"/><polygon points="34,19 25,33 32,33 29,45 39,31 32,31" fill="#ffffff"/></svg>`,
+    emp_shock: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gEmp" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd97a"/><stop offset="55%" stop-color="#d96b27"/><stop offset="100%" stop-color="#3a2822"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#1c1410" stroke="#e89a4a" stroke-width="1.5"/><polygon points="14,50 22,22 29,50" fill="#4a3e38" stroke="#ffb84d" stroke-width="1.3"/><polygon points="26,50 35,12 43,50" fill="url(#gEmp)" stroke="#ffe09e" stroke-width="1.3"/><polygon points="40,50 47,26 53,50" fill="#4a3e38" stroke="#ffb84d" stroke-width="1.3"/><line x1="10" y1="51" x2="54" y2="51" stroke="#ff9636" stroke-width="2.5"/></svg>`,
 
-    fury_boost: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gFur" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff4a8"/><stop offset="50%" stop-color="#ffb82e"/><stop offset="100%" stop-color="#8f3605"/></linearGradient></defs><polygon points="32,4 56,32 32,60 8,32" fill="#241305" stroke="#ffd25a" stroke-width="1.5"/><polygon points="32,9 51,32 32,55" fill="url(#gFur)" opacity=".9"/><polygon points="32,9 13,32 32,55" fill="#7a3408" opacity=".85"/><polygon points="22,22 36,32 22,42 26,32" fill="#fffbe0"/><polygon points="32,22 46,32 32,42 36,32" fill="#ffd25a"/></svg>`,
+    fury_boost: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gFur" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f7e6ff"/><stop offset="50%" stop-color="#b46eff"/><stop offset="100%" stop-color="#411185"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#150826" stroke="#c58aff" stroke-width="1.5"/><path d="M14,48 Q16,24 38,16" fill="none" stroke="#c58aff" stroke-width="2.5"/><path d="M22,52 Q36,36 50,22" fill="none" stroke="#e4bfff" stroke-width="2.5"/><circle cx="38" cy="16" r="5.5" fill="url(#gFur)" stroke="#ffffff" stroke-width="1.2"/><circle cx="50" cy="22" r="4.5" fill="url(#gFur)" stroke="#ffffff" stroke-width="1.2"/><circle cx="20" cy="30" r="4.5" fill="url(#gFur)" stroke="#ffffff" stroke-width="1.2"/></svg>`,
 
-    orbital_strike: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gOrb" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff"/><stop offset="50%" stop-color="#ff4d79"/><stop offset="100%" stop-color="#4d0924"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#1c0610" stroke="#ff5c8a" stroke-width="1.5"/><rect x="26" y="8" width="12" height="36" rx="4" fill="url(#gOrb)"/><ellipse cx="32" cy="46" rx="18" ry="6" fill="none" stroke="#ff7aa2" stroke-width="2.5"/><ellipse cx="32" cy="46" rx="10" ry="3" fill="#ffd6e5"/></svg>`
+    orbital_strike: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gOrb" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff4b8"/><stop offset="45%" stop-color="#ff5a26"/><stop offset="100%" stop-color="#4d0d08"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#1c0806" stroke="#ff6c3b" stroke-width="1.5"/><path d="M48,12 L24,36" stroke="#ffb35c" stroke-width="6" stroke-linecap="round"/><circle cx="24" cy="38" r="10" fill="url(#gOrb)" stroke="#fff0b8" stroke-width="1.4"/><ellipse cx="28" cy="49" rx="18" ry="5" fill="none" stroke="#ff7a42" stroke-width="2.2"/></svg>`
   };
 
   // 6 completely distinct character illustrations for each Skin
@@ -253,98 +253,98 @@
     {
       id: 'cryo_nova',
       cost: 250,
-      hudPt: 'NOVA CRIO',
-      hudEn: 'CRYO NOVA',
-      namePt: 'NOVA CRIOGÊNICA',
-      nameEn: 'CRYO NOVA',
-      dmgPt: 'DANO: 55 ÁREA',
-      dmgEn: 'DMG: 55 AoE',
+      hudPt: 'LANÇAS GELO',
+      hudEn: 'ICE LANCES',
+      namePt: 'LANÇAS DE GELO',
+      nameEn: 'ICE LANCES',
+      dmgPt: 'DANO: 65 ÁREA',
+      dmgEn: 'DMG: 65 AoE',
       cdPt: 'CD: 6s (Q) / 9s (E)',
       cdEn: 'CD: 6s (Q) / 9s (E)',
-      fxPt: 'CONGELA 3s · 9,5m',
-      fxEn: 'STUN 3s · 9.5m',
-      descPt: 'Explosão de gelo ao redor da Rin que paralisa inimigos próximos.',
-      descEn: 'Frost blast around Rin that freezes/stuns nearby foes.'
+      fxPt: 'CRISTAIS 3D · 3,2s',
+      fxEn: '3D LANCES · 3.2s',
+      descPt: 'Lanças de gelo 3D irrompem do chão congelando e perfurando inimigos.',
+      descEn: '3D crystal ice lances erupt from the ground, piercing and freezing foes.'
     },
     {
       id: 'aegis_pulse',
       cost: 300,
-      hudPt: 'ÉGIDE',
-      hudEn: 'AEGIS',
-      namePt: 'ESCUDO ÉGIDE',
-      nameEn: 'AEGIS SHIELD',
-      dmgPt: '+25 BLIND / +15 VIDA',
-      dmgEn: '+25 AR / +15 HP',
+      hudPt: 'LÂMINAS',
+      hudEn: 'BLADES',
+      namePt: 'LÂMINAS ESPIRITUAIS',
+      nameEn: 'SPIRIT BLADES',
+      dmgPt: '48×7 LÂMINAS',
+      dmgEn: '48×7 BLADES',
       cdPt: 'CD: 6s (Q) / 9s (E)',
       cdEn: 'CD: 6s (Q) / 9s (E)',
-      fxPt: 'INVULN 2,2s',
-      fxEn: 'INVULN 2.2s',
-      descPt: 'Limpa projéteis inimigos, dá invulnerabilidade e restaura defesas.',
-      descEn: 'Clears enemy bullets, grants invulnerability and restores defenses.'
+      fxPt: 'DEFESA + TELEGUIADA',
+      fxEn: 'WARD + HOMING',
+      descPt: 'Limpa tiros, dá +25 blindagem e invoca lâminas jade que perseguem alvos.',
+      descEn: 'Clears shots, grants +25 armor and summons homing jade spirit blades.'
     },
     {
       id: 'plasma_barrage',
       cost: 350,
-      hudPt: 'BARRAGEM',
-      hudEn: 'BARRAGE',
-      namePt: 'CHUVA DE CLARÕES',
-      nameEn: 'FLARE BARRAGE',
-      dmgPt: '3× FOGO (5× NO F)',
-      dmgEn: '3× FIRE (5× ON F)',
+      hudPt: 'BOLA FOGO',
+      hudEn: 'FIREBALL',
+      namePt: 'BOLA DE FOGO & PILAR',
+      nameEn: 'FIREBALL & PILLAR',
+      dmgPt: '78×3 + PILAR FOGO',
+      dmgEn: '78×3 + FLAME PILLAR',
       cdPt: 'CD: 6s (Q) / 9s (E)',
       cdEn: 'CD: 6s (Q) / 9s (E)',
-      fxPt: 'LEQUE AMPLO',
-      fxEn: 'WIDE FAN',
-      descPt: 'Dispara 3 granadas incendiárias em leque de uma vez.',
-      descEn: 'Launches 3 incendiary flares in a wide fan at once.'
+      fxPt: 'EXPLODE + QUEIMA',
+      fxEn: 'BLAST + PILLARS',
+      descPt: 'Lança bolas de fogo 3D que explodem em pilares flamejantes ao bater.',
+      descEn: 'Launches 3D fireballs that erupt into molten flame pillars on impact.'
     },
     {
       id: 'emp_shock',
       cost: 400,
-      hudPt: 'PULSO EMP',
-      hudEn: 'EMP PULSE',
-      namePt: 'PULSO EMP',
-      nameEn: 'EMP SHOCKWAVE',
-      dmgPt: 'DANO: 70 ÁREA',
-      dmgEn: 'DMG: 70 AoE',
+      hudPt: 'ROCHAS',
+      hudEn: 'ROCK WAVE',
+      namePt: 'ONDA DE ROCHAS',
+      nameEn: 'ROCK SPIKE WAVE',
+      dmgPt: 'DANO: 85 LINHA',
+      dmgEn: 'DMG: 85 WAVE',
       cdPt: 'CD: 6s (Q) / 9s (E)',
       cdEn: 'CD: 6s (Q) / 9s (E)',
-      fxPt: 'ATORDOA 2,5s · 12m',
-      fxEn: 'STUN 2.5s · 12m',
-      descPt: 'Onda eletromagnética de 12m que detona barris e atordoa robôs.',
-      descEn: '12m electromagnetic wave that blows drums and stuns robots.'
+      fxPt: '11 ESPINHOS · 2,4s',
+      fxEn: '11 SPIKES · 2.4s',
+      descPt: 'Onda de rochas vulcânicas 3D explode pelo chão esmagando e atordoando.',
+      descEn: '3D basalt rock spikes erupt in a seismic wave, crushing and stunning foes.'
     },
     {
       id: 'fury_boost',
       cost: 450,
-      hudPt: 'FÚRIA',
-      hudEn: 'FURY',
-      namePt: 'FÚRIA TÁTICA',
-      nameEn: 'TACTICAL FURY',
-      dmgPt: 'TIRO RÁPIDO',
-      dmgEn: 'RAPID FIRE',
+      hudPt: 'ARCANOS',
+      hudEn: 'MISSILES',
+      namePt: 'MÍSSEIS ARCANOS',
+      nameEn: 'ARCANE MISSILES',
+      dmgPt: '52×6 + TIRO RÁPIDO',
+      dmgEn: '52×6 + RAPID FIRE',
       cdPt: 'CD: 6s (Q) / 9s (E)',
       cdEn: 'CD: 6s (Q) / 9s (E)',
-      fxPt: 'RECARGA + 8s',
-      fxEn: 'RELOAD + 8s',
-      descPt: 'Recarrega a arma na hora e ativa alta cadência de tiro.',
-      descEn: 'Instantly reloads your gun and activates rapid fire.'
+      fxPt: 'RECARGA + ORBS 3D',
+      fxEn: 'RELOAD + 3D ORBS',
+      descPt: 'Recarrega a arma, dá tiro rápido e lança mísseis arcanos teleguiados.',
+      descEn: 'Reloads gun, grants rapid fire and fires homing arcane missiles.'
     },
     {
       id: 'orbital_strike',
       cost: 550,
-      hudPt: 'ORBITAL',
-      hudEn: 'ORBITAL',
-      namePt: 'TEMPESTADE ORBITAL',
-      nameEn: 'ORBITAL STORM',
-      dmgPt: 'DANO: 110×6 (×9 F)',
-      dmgEn: 'DMG: 110×6 (×9 F)',
+      hudPt: 'METEORO',
+      hudEn: 'METEOR',
+      namePt: 'METEORO CELESTE',
+      nameEn: 'SKY METEOR',
+      dmgPt: '160×3 (×5 NO F)',
+      dmgEn: '160×3 (×5 ON F)',
       cdPt: 'CD: 6s (Q) / 9s (E)',
       cdEn: 'CD: 6s (Q) / 9s (E)',
-      fxPt: 'RAIOS 26m',
-      fxEn: 'STRIKES 26m',
-      descPt: 'Invoca raios orbitais em sequência sobre os inimigos próximos.',
-      descEn: 'Calls down sequential orbital lightning strikes onto nearby foes.'
+      fxPt: 'CRATERA + ONDA',
+      fxEn: 'CRATER + BLAST',
+      descPt: 'Invoca meteoros flamejantes 3D do céu criando crateras e explosões massivas.',
+      descEn: 'Calls blazing 3D meteors from the sky causing massive craters and blasts.'
     }
   ];
 
@@ -898,124 +898,19 @@
     }
 
     setCd();
-    const m = lv.muzzlePoint();
-
-    const applySpellHit = (target, dmg, dx, dz, stunSec) => {
-      if (window.__HC_COOP?.isGuest) {
-        window.__HC_COOP.sendHitFoe(lv, target, dmg, dx, dz);
-        target.flash = 0.8;
-      } else {
-        if (target.damage(lv, dmg, dx, dz)) lv.onKill(target, true);
-        else if (stunSec) target.stun(stunSec);
+    if (window.__HC_VFX?.castSpell?.(lv, id, slotIdx, true)) {
+      const titles = {
+        cryo_nova: isPt() ? 'LANÇAS DE GELO' : 'ICE LANCES',
+        aegis_pulse: isPt() ? 'LÂMINAS ESPIRITUAIS' : 'SPIRIT BLADES',
+        plasma_barrage: isPt() ? 'BOLA DE FOGO' : 'FIREBALL',
+        emp_shock: isPt() ? 'ONDA DE ROCHAS' : 'ROCK SPIKE WAVE',
+        fury_boost: isPt() ? 'MÍSSEIS ARCANOS' : 'ARCANE MISSILES',
+        orbital_strike: isPt() ? 'METEORO CELESTE' : 'SKY METEOR'
+      };
+      if (titles[id]) {
+        lv.events.push({ type: 'banner', title: titles[id], tone: id === 'orbital_strike' ? 'alert' : id === 'aegis_pulse' || id === 'fury_boost' ? 'ok' : 'info' });
       }
-    };
-
-    if (id === 'cryo_nova') {
-      const rad = 9.5 * (slotIdx === 2 ? 1.3 : 1);
-      const dmg = 55 * dmgScale;
-      lv.sfx('arc', p.x, p.z, 1);
-      lv.fx.flash(p.x, 1.1, p.z, 0.35, 1.1, 1.8, 7, 0.35);
-      lv.fx.glitch(p.x, p.z, 2.2, [0.4, 1.25, 1.8], 0.55);
-      for (const f of lv.foes) {
-        if (!f.alive || f.hidden) continue;
-        const dx = f.x - p.x, dz = f.z - p.z, d = Math.hypot(dx, dz);
-        if (d <= rad) {
-          lv.fx.sparks(f.x, f.cy, f.z, 0, 1, 0, 8, 5);
-          applySpellHit(f, dmg, dx / (d || 1), dz / (d || 1), 3.0 * mult);
-          if (f.alive) lv.fx.crawl(f.x, Math.max(0, f.cy - f.def.half), f.z, f.radius * 1.1, f.def.half * 2, 1.6, f);
-        }
-      }
-      lv.events.push({ type: 'banner', title: isPt() ? 'NOVA CRIO' : 'CRYO NOVA', tone: 'info' });
       return;
-    }
-
-    if (id === 'aegis_pulse') {
-      p.ghostT = Math.max(p.ghostT, 2.2 * mult);
-      p.armor = Math.min(100, (p.armor || 0) + Math.round(25 * mult));
-      p.heal(Math.round(15 * mult));
-      for (const b of lv.bullets.list) lv.fx.sparks(b.x, b.y, b.z, 0, 1, 0, 2, 3);
-      lv.bullets.clear();
-      lv.sfx('implant', p.x, p.z, 0.9);
-      lv.fx.flash(p.x, 1.1, p.z, 0.3, 1.5, 1.0, 6, 0.35);
-      lv.fx.glitch(p.x, p.z, 1.8, [0.4, 1.5, 1.0], 0.5);
-      lv.events.push({ type: 'banner', title: isPt() ? 'ESCUDO ÉGIDE' : 'AEGIS SHIELD', tone: 'ok' });
-      return;
-    }
-
-    if (id === 'plasma_barrage') {
-      const baseYaw = p.yaw;
-      const angles = slotIdx === 2 ? [-0.42, -0.21, 0, 0.21, 0.42] : [-0.28, 0, 0.28];
-      for (const off of angles) {
-        const yaw = baseYaw + off;
-        const nx = -Math.sin(yaw), nz = -Math.cos(yaw);
-        const dist = 7.5;
-        const s = 0.36 + dist * 0.025;
-        lv.flares.push({
-          x: m.x, y: m.y, z: m.z,
-          vx: (p.x + nx * dist - m.x) / s,
-          vy: (0.15 - m.y + 8 * s * s) / s,
-          vz: (p.z + nz * dist - m.z) / s,
-          t: 0
-        });
-      }
-      lv.sfx('flare_throw', p.x, p.z, 1);
-      lv.fx.flash(m.x, m.y, m.z, 1.6, 0.7, 0.25, 5, 0.22);
-      return;
-    }
-
-    if (id === 'emp_shock') {
-      const rad = 12 * (slotIdx === 2 ? 1.25 : 1);
-      const dmg = 70 * dmgScale;
-      lv.whiteFlash = 0.08;
-      lv.sfx('overdrive', p.x, p.z, 0.85);
-      lv.fx.flash(p.x, 1.2, p.z, 0.9, 0.45, 1.8, 8, 0.35);
-      lv.fx.glitch(p.x, p.z, 2.5, [0.95, 0.5, 1.8], 0.6);
-      const drums = lv.breakage.drumsNear(p.x, p.z, rad);
-      for (const di of drums) lv.breakage.break(di, p.x, 1, p.z, 6);
-      for (const f of lv.foes) {
-        if (!f.alive || f.hidden) continue;
-        const dx = f.x - p.x, dz = f.z - p.z, d = Math.hypot(dx, dz);
-        if (d <= rad) {
-          lv.fx.arc(p.x, 1.1, p.z, f.x, f.cy, f.z, 0.24);
-          applySpellHit(f, dmg, dx / (d || 1), dz / (d || 1), 2.5 * mult);
-          if (f.alive) lv.fx.crawl(f.x, Math.max(0, f.cy - f.def.half), f.z, f.radius * 1.1, f.def.half * 2, 1.4, f);
-        }
-      }
-      lv.events.push({ type: 'banner', title: isPt() ? 'PULSO EMP' : 'EMP SHOCKWAVE', tone: 'info' });
-      return;
-    }
-
-    if (id === 'fury_boost') {
-      p.mag[p.gun] = p.magSize(p.gun);
-      p.gunState = 'ready';
-      lv.boost = 'pRapid';
-      lv.boostT = Math.round(8 * mult);
-      lv.sfx('pick_power', p.x, p.z, 1);
-      lv.fx.flash(p.x, 1.1, p.z, 1.8, 1.2, 0.35, 6, 0.3);
-      lv.events.push({ type: 'banner', title: isPt() ? 'FÚRIA TÁTICA' : 'TACTICAL FURY', tone: 'ok', sub: `${lv.boostT} S` });
-      return;
-    }
-
-    if (id === 'orbital_strike') {
-      const strikes = slotIdx === 2 ? 9 : 6;
-      const dmg = 110 * dmgScale;
-      lv.whiteFlash = 0.1;
-      lv.sfx('overdrive', p.x, p.z, 0.9);
-      lv.events.push({ type: 'banner', title: isPt() ? 'TEMPESTADE ORBITAL' : 'ORBITAL STORM', tone: 'alert' });
-      const candidates = lv.foes
-        .filter((f) => f.alive && !f.hidden && Math.hypot(f.x - p.x, f.z - p.z) < 26)
-        .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
-      for (let i = 0; i < strikes && candidates.length; i++) {
-        const target = candidates[i % candidates.length];
-        lv.later(i * 0.09, () => {
-          if (!target.alive) return;
-          lv.fx.chain(target.x, target.cy + 7, target.z, target.x, target.cy, target.z);
-          lv.fx.flash(target.x, target.cy, target.z, 1.8, 0.45, 0.75, 5, 0.2);
-          lv.fx.sparks(target.x, target.cy, target.z, 0, 1, 0, 10, 6);
-          lv.sfxGap('arc', target.x, target.z, 0.55, 0.08);
-          applySpellHit(target, dmg, 0, 0, 0.8);
-        });
-      }
     }
   }
 
