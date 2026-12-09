@@ -1,0 +1,2009 @@
+(function () {
+  const NAME_KEY = 'hollowcore.coopName';
+  const ROUTE_KEY = 'hollowcore.coopRoute';
+  const SB_URL = 'https://lamzmuqetigcjecikhpd.supabase.co';
+  const SB_KEY = 'sb_publishable_VYi35fw3P6etfRlWOogKtA_98vL_fW4';
+  const SB_WS_URL = `wss://lamzmuqetigcjecikhpd.supabase.co/realtime/v1/websocket?apikey=${SB_KEY}&vsn=1.0.0`;
+  const ICE_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
+  ];
+
+  const SEND_INTERVAL = 1 / 30;  // 30Hz player state sync
+  const WORLD_INTERVAL = 1 / 20; // 20Hz host-authoritative world snapshot
+  const MAX_PLAYERS = 4;
+
+  // Fast packet types can travel on unordered/unreliable WebRTC DataChannel (zero head-of-line lag!)
+  const FAST_TYPES = new Set(['state', 'world_snap', 'fire', 'foe_bullet']);
+
+  function loadNickname() {
+    try {
+      const saved = localStorage.getItem(NAME_KEY);
+      if (saved && saved.trim()) return saved.trim().slice(0, 16);
+    } catch {}
+    return 'OPERATIVO-' + Math.floor(100 + Math.random() * 900);
+  }
+
+  function loadRoutePref() {
+    try {
+      const r = localStorage.getItem(ROUTE_KEY);
+      if (['auto', 'p2p', 'supabase', 'lan'].includes(r)) return r;
+    } catch {}
+    return 'auto';
+  }
+
+  const myUid = 'OP_' + Math.random().toString(36).slice(2, 7).toUpperCase() + '_' + (Date.now() % 10000);
+  let nickname = loadNickname();
+  let routePref = loadRoutePref(); // 'auto' | 'p2p' | 'supabase' | 'lan'
+
+  // Transport 1: Local LAN WebSocket (coop_server.js)
+  let lanWs = null;
+  let lanConnected = false;
+  let lanId = null;
+  let lanPingMs = null;
+  let lanRooms = [];
+  let serverLanUrl = '';
+  let lanReconnectTimer = null;
+
+  // Transport 2: Supabase Realtime Cloud (sa-east-1 São Paulo)
+  let sbWs = null;
+  let sbConnected = false;
+  let sbPingMs = null;
+  let sbRef = 0;
+  let sbHbTimer = null;
+  let sbReconnectTimer = null;
+  let sbLobbyJoined = false;
+  const sbLobbyRooms = new Map(); // code -> { code, hostId, hostName, count, max, started, floor, seed, ts }
+  let sbRoomCode = null;
+  let sbRoomTopic = null;
+  const sbRoomMembers = new Map(); // uid -> { id, name, skin, order, started, seed, floor, ts }
+
+  // Transport 3: WebRTC P2P Direct DataChannels (signaled via Supabase)
+  const rtcPeers = new Map(); // peerId -> { pc, fastDc, relDc, pingMs, makingOffer, polite }
+
+  // Active Room & Match State
+  let myId = myUid;
+  let activeTransport = 'supabase'; // 'lan' | 'supabase'
+  let myJoinOrder = 0;
+  let currentRoom = null; // { code, hostId, started, seed, floor, max, players: [...] }
+  let inCoopMatch = false;
+  let statusError = '';
+  let sendAccum = 0;
+  let worldAccum = 0;
+  let lastSoundCb = null;
+  let onStartMatchCb = null;
+  let onFloorSyncCb = null;
+  let pingTimer = null;
+
+  // Authoritative sync state
+  let FoeCtor = null;
+  let GunsTable = null;
+  let PickupLabels = null;
+  let BoostDur = 12;
+  let BulletSlowFn = null;
+  let nextNetId = 1;
+  let nextPid = 1;
+  let guestLockInfo = null;
+  let guestBlitzLeft = -1;
+  let applyingRemoteDamage = false;
+  let applyingRemoteBreak = false;
+  let respawnTimer = 0;
+
+  // Remote peers keyed by id
+  const peers = new Map();
+  const pendingEvents = [];
+
+  // Floating overhead nameplate overlay + Live Ping HUD
+  let platesRoot = null;
+  const plateEls = new Map();
+  let netHudEl = null;
+
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+  function isPt() {
+    return (window.__HC_I18N?.lang || 'pt') !== 'en';
+  }
+
+  function isHost() {
+    return !!(inCoopMatch && currentRoom && myId !== null && currentRoom.hostId === myId);
+  }
+
+  function isGuest() {
+    return !!(inCoopMatch && currentRoom && myId !== null && currentRoom.hostId !== myId);
+  }
+
+  function getMySkinId() {
+    return window.__HC_SHOP?.getActiveSkin?.()?.id || 'rin_classic';
+  }
+
+  function saveNickname(val) {
+    const clean = String(val || '').replace(/[^\w\sÀ-ÿ.-]/g, '').trim().slice(0, 16);
+    if (!clean) return;
+    nickname = clean;
+    try { localStorage.setItem(NAME_KEY, nickname); } catch {}
+    if (lanConnected) lanSend({ type: 'profile', name: nickname, skin: getMySkinId() });
+    if (sbRoomTopic) trackSbRoomPresence();
+    if (currentRoom && activeTransport === 'supabase' && currentRoom.hostId === myId) trackSbLobbyRoom();
+  }
+
+  function setRoutePref(r) {
+    if (!['auto', 'p2p', 'supabase', 'lan'].includes(r)) return;
+    routePref = r;
+    try { localStorage.setItem(ROUTE_KEY, r); } catch {}
+    refreshUiIfOpen();
+    updateNetHud();
+  }
+
+  // Computes best route & current effective latency
+  function getBestRouteInfo() {
+    if (currentRoom && activeTransport === 'lan') {
+      return { route: 'lan', label: 'LAN', ping: lanPingMs ?? 1 };
+    }
+    if (routePref === 'lan') {
+      return { route: 'lan', label: 'LAN', ping: lanPingMs };
+    }
+
+    // Measure average/max P2P ping across connected room peers
+    let p2pReady = 0;
+    let p2pMaxPing = null;
+    const peerCount = peers.size;
+    for (const rtc of rtcPeers.values()) {
+      if (rtc.fastDc && rtc.fastDc.readyState === 'open' && rtc.relDc && rtc.relDc.readyState === 'open') {
+        p2pReady++;
+        if (rtc.pingMs !== null && (p2pMaxPing === null || rtc.pingMs > p2pMaxPing)) {
+          p2pMaxPing = rtc.pingMs;
+        }
+      }
+    }
+
+    if (routePref === 'supabase') {
+      return { route: 'supabase', label: 'SP-CLOUD', ping: sbPingMs };
+    }
+
+    if (p2pReady > 0 && p2pReady >= peerCount) {
+      if (routePref === 'p2p' || sbPingMs === null || p2pMaxPing === null || p2pMaxPing <= sbPingMs + 6) {
+        return { route: 'p2p', label: 'P2P DIRECT', ping: p2pMaxPing ?? 8 };
+      }
+    }
+
+    if (sbConnected) {
+      return { route: 'supabase', label: 'SP-CLOUD', ping: sbPingMs };
+    }
+    if (lanConnected) {
+      return { route: 'lan', label: 'LAN', ping: lanPingMs ?? 1 };
+    }
+    return { route: 'offline', label: 'OFFLINE', ping: null };
+  }
+
+  function getMergedRooms() {
+    const map = new Map();
+    const now = performance.now();
+    for (const [code, meta] of sbLobbyRooms) {
+      if (now - meta.ts > 9000) {
+        sbLobbyRooms.delete(code);
+        continue;
+      }
+      map.set(code, {
+        code: meta.code,
+        hostName: meta.hostName || 'HOST',
+        count: meta.count || 1,
+        max: meta.max || MAX_PLAYERS,
+        started: !!meta.started,
+        floor: meta.floor || 1,
+        via: 'cloud'
+      });
+    }
+    for (const rm of lanRooms) {
+      if (rm && rm.code && !map.has(rm.code)) {
+        map.set(rm.code, { ...rm, via: 'lan' });
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  // =========================================================================
+  // TRANSPORT 1: LOCAL LAN WEBSOCKET (coop_server.js)
+  // =========================================================================
+  function lanSend(obj) {
+    if (!lanWs || lanWs.readyState !== 1) return false;
+    try { lanWs.send(JSON.stringify(obj)); return true; } catch { return false; }
+  }
+
+  function connectLan() {
+    if (lanWs && (lanWs.readyState === 0 || lanWs.readyState === 1)) return;
+    if (lanReconnectTimer) { clearTimeout(lanReconnectTimer); lanReconnectTimer = null; }
+    // Only attempt LAN WS when served over http/https (not file://)
+    if (!location.host) return;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    try {
+      lanWs = new WebSocket(`${proto}//${location.host}/ws`);
+    } catch { return; }
+
+    lanWs.addEventListener('open', () => {
+      lanConnected = true;
+      lanSend({ type: 'profile', name: nickname, skin: getMySkinId() });
+      lanSend({ type: 'list_rooms' });
+      lanSend({ type: 'lan_ping', t: performance.now() });
+      refreshUiIfOpen();
+    });
+
+    lanWs.addEventListener('message', (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === 'lan_pong') {
+        lanPingMs = Math.max(1, Math.round(performance.now() - msg.t));
+        updateNetHud();
+        return;
+      }
+      if (msg.type === 'welcome') {
+        lanId = msg.id;
+        serverLanUrl = `http://${msg.ip}:${msg.port}`;
+        lanRooms = Array.isArray(msg.rooms) ? msg.rooms : [];
+        if (activeTransport === 'lan') myId = lanId;
+        refreshUiIfOpen();
+        return;
+      }
+      if (msg.type === 'rooms') {
+        lanRooms = Array.isArray(msg.rooms) ? msg.rooms : [];
+        refreshRoomListUi();
+        return;
+      }
+      if (activeTransport === 'lan' || msg.type === 'room_joined') {
+        if (msg.type === 'room_joined') {
+          activeTransport = 'lan';
+          myId = lanId;
+        }
+        handleGameTransportMsg(msg);
+      }
+    });
+
+    lanWs.addEventListener('close', () => {
+      lanConnected = false;
+      lanWs = null;
+      lanPingMs = null;
+      refreshUiIfOpen();
+      lanReconnectTimer = setTimeout(() => { lanReconnectTimer = null; connectLan(); }, 4000);
+    });
+
+    lanWs.addEventListener('error', () => { lanConnected = false; });
+  }
+
+  // =========================================================================
+  // TRANSPORT 2: SUPABASE REALTIME CLOUD (sa-east-1 SÃO PAULO)
+  // =========================================================================
+  function sbSend(topic, event, payload) {
+    if (!sbWs || sbWs.readyState !== 1) return false;
+    try {
+      sbWs.send(JSON.stringify({ topic, event, payload, ref: String(++sbRef) }));
+      return true;
+    } catch { return false; }
+  }
+
+  function sbJoinChannel(topic, selfEcho = false) {
+    return sbSend(topic, 'phx_join', {
+      config: {
+        broadcast: { self: selfEcho, ack: false },
+        presence: { key: myUid }
+      }
+    });
+  }
+
+  function sbLeaveChannel(topic) {
+    if (!topic) return;
+    sbSend(topic, 'phx_leave', {});
+  }
+
+  function trackSbLobbyRoom() {
+    if (!sbConnected || !sbLobbyJoined) return;
+    if (currentRoom && activeTransport === 'supabase' && currentRoom.hostId === myUid) {
+      const ad = {
+        type: 'lobby_ad',
+        code: currentRoom.code,
+        hostId: myUid,
+        hostName: nickname,
+        count: currentRoom.players.length,
+        max: MAX_PLAYERS,
+        started: !!currentRoom.started,
+        floor: currentRoom.floor || 1,
+        seed: currentRoom.seed
+      };
+      sbLobbyRooms.set(ad.code, { ...ad, ts: performance.now() });
+      sbSend('realtime:hc_lobby_v1', 'broadcast', {
+        type: 'broadcast',
+        event: 'lobby',
+        payload: ad
+      });
+    }
+  }
+
+  function closeSbLobbyRoom(code) {
+    if (!code) return;
+    sbLobbyRooms.delete(code);
+    if (sbConnected && sbLobbyJoined) {
+      sbSend('realtime:hc_lobby_v1', 'broadcast', {
+        type: 'broadcast',
+        event: 'lobby',
+        payload: { type: 'lobby_close', code }
+      });
+    }
+  }
+
+  function buildMyRosterPayload(type = 'roster_pong') {
+    return {
+      type,
+      from: myUid,
+      id: myUid,
+      name: nickname,
+      skin: getMySkinId(),
+      order: myJoinOrder,
+      started: !!currentRoom?.started,
+      seed: currentRoom?.seed || 0,
+      floor: currentRoom?.floor || 1
+    };
+  }
+
+  function trackSbRoomPresence(evType = 'roster_pong') {
+    const me = buildMyRosterPayload(evType);
+    sbRoomMembers.set(myUid, { ...me, ts: performance.now() });
+    if (sbConnected && sbRoomTopic) {
+      sbSend(sbRoomTopic, 'broadcast', {
+        type: 'broadcast',
+        event: 'hc',
+        payload: me
+      });
+    }
+  }
+
+  function rebuildSbRoomFromPresences() {
+    if (!sbRoomCode || activeTransport !== 'supabase') return;
+    const now = performance.now();
+    for (const [uid, m] of sbRoomMembers) {
+      if (uid !== myUid && now - m.ts > 9000) sbRoomMembers.delete(uid);
+    }
+    const members = Array.from(sbRoomMembers.values()).sort((a, b) => {
+      const oa = a.order || 9e15, ob = b.order || 9e15;
+      if (oa !== ob) return oa - ob;
+      return String(a.id).localeCompare(String(b.id));
+    });
+    if (!members.length) return;
+
+    const host = members[0];
+    const prevHostId = currentRoom?.hostId;
+    const anyStarted = currentRoom?.started || members.some((m) => m.started);
+    const seed = currentRoom?.seed || (members.find((m) => m.seed)?.seed) || Math.floor(Math.random() * 1e9);
+    const floor = Math.max(currentRoom?.floor || 1, ...members.map((m) => m.floor || 1));
+
+    const prevPlayers = new Map((currentRoom?.players || []).map((p) => [p.id, p]));
+    currentRoom = {
+      code: sbRoomCode,
+      hostId: host.id,
+      started: anyStarted,
+      seed,
+      floor,
+      max: MAX_PLAYERS,
+      players: members.slice(0, MAX_PLAYERS).map((m) => ({
+        id: m.id,
+        name: m.name || m.id,
+        skin: m.skin || 'rin_classic',
+        state: prevPlayers.get(m.id)?.state || null
+      }))
+    };
+
+    const activeIds = new Set(currentRoom.players.map((pl) => pl.id));
+    for (const id of Array.from(peers.keys())) {
+      if (!activeIds.has(id)) removePeer(id);
+    }
+    for (const id of Array.from(rtcPeers.keys())) {
+      if (!activeIds.has(id)) closeRtcPeer(id);
+    }
+
+    if (host.id === myUid && prevHostId !== host.id) {
+      trackSbLobbyRoom();
+    }
+
+    if (routePref !== 'supabase') {
+      for (const pl of currentRoom.players) {
+        if (pl.id !== myUid && !rtcPeers.has(pl.id)) {
+          initRtcPeer(pl.id);
+        }
+      }
+    }
+
+    refreshUiIfOpen();
+  }
+
+  function connectSupabase() {
+    if (sbWs && (sbWs.readyState === 0 || sbWs.readyState === 1)) return;
+    if (sbReconnectTimer) { clearTimeout(sbReconnectTimer); sbReconnectTimer = null; }
+    try {
+      sbWs = new WebSocket(SB_WS_URL);
+    } catch { return; }
+
+    sbWs.addEventListener('open', () => {
+      sbConnected = true;
+      sbLobbyJoined = false;
+      sbJoinChannel('realtime:hc_lobby_v1', true);
+      if (sbHbTimer) clearInterval(sbHbTimer);
+      sbHbTimer = setInterval(() => {
+        sbSend('phoenix', 'heartbeat', {});
+      }, 25000);
+      if (sbRoomTopic) {
+        sbJoinChannel(sbRoomTopic, false);
+      }
+      refreshUiIfOpen();
+    });
+
+    sbWs.addEventListener('message', (ev) => {
+      let pkt;
+      try { pkt = JSON.parse(ev.data); } catch { return; }
+      const { topic, event, payload } = pkt;
+
+      if (topic === 'realtime:hc_lobby_v1') {
+        if (event === 'phx_reply' && payload?.status === 'ok') {
+          sbLobbyJoined = true;
+          sbSend('realtime:hc_lobby_v1', 'broadcast', {
+            type: 'broadcast', event: 'sb_ping', payload: { from: myUid, t: performance.now() }
+          });
+          sbSend('realtime:hc_lobby_v1', 'broadcast', {
+            type: 'broadcast', event: 'lobby', payload: { type: 'lobby_query', from: myUid }
+          });
+          trackSbLobbyRoom();
+        } else if (event === 'broadcast' && payload?.event === 'sb_ping' && payload?.payload?.from === myUid) {
+          sbPingMs = Math.max(1, Math.round(performance.now() - payload.payload.t));
+          updateNetHud();
+        } else if (event === 'broadcast' && payload?.event === 'lobby') {
+          const lm = payload.payload;
+          if (!lm) return;
+          if (lm.type === 'lobby_query') {
+            if (currentRoom && activeTransport === 'supabase' && currentRoom.hostId === myUid) {
+              trackSbLobbyRoom();
+            }
+          } else if (lm.type === 'lobby_ad' && lm.code) {
+            sbLobbyRooms.set(lm.code, { ...lm, ts: performance.now() });
+            refreshRoomListUi();
+          } else if (lm.type === 'lobby_close' && lm.code) {
+            sbLobbyRooms.delete(lm.code);
+            refreshRoomListUi();
+          }
+        }
+        return;
+      }
+
+      if (sbRoomTopic && topic === sbRoomTopic) {
+        if (event === 'phx_reply' && payload?.status === 'ok') {
+          trackSbRoomPresence('roster_hello');
+        } else if (event === 'broadcast' && payload?.event === 'hc') {
+          const msg = payload.payload;
+          if (!msg || (msg.to && msg.to !== myUid) || msg.from === myUid) return;
+
+          if (msg.type === 'roster_hello' || msg.type === 'roster_pong') {
+            // Host enforces 4-player room cap
+            if (msg.type === 'roster_hello' && currentRoom?.hostId === myUid && sbRoomMembers.size >= MAX_PLAYERS && !sbRoomMembers.has(msg.id)) {
+              sbSend(sbRoomTopic, 'broadcast', {
+                type: 'broadcast',
+                event: 'hc',
+                payload: { type: 'roster_reject', from: myUid, to: msg.id, code: 'FULL', message: 'Sala cheia (4/4).' }
+              });
+              return;
+            }
+            sbRoomMembers.set(msg.id, { ...msg, ts: performance.now() });
+            rebuildSbRoomFromPresences();
+            if (msg.type === 'roster_hello') {
+              // Reply directly with our own roster info + start state if match already active!
+              sbSend(sbRoomTopic, 'broadcast', {
+                type: 'broadcast',
+                event: 'hc',
+                payload: { ...buildMyRosterPayload('roster_pong'), to: msg.id }
+              });
+              if (currentRoom?.hostId === myUid) {
+                trackSbLobbyRoom();
+                if (currentRoom.started) {
+                  sbSend(sbRoomTopic, 'broadcast', {
+                    type: 'broadcast',
+                    event: 'hc',
+                    payload: { type: 'start', from: myUid, to: msg.id, seed: currentRoom.seed, floor: currentRoom.floor, room: currentRoom }
+                  });
+                }
+              }
+            }
+          } else if (msg.type === 'roster_bye') {
+            sbRoomMembers.delete(msg.id);
+            removePeer(msg.id);
+            rebuildSbRoomFromPresences();
+            if (currentRoom?.hostId === myUid) trackSbLobbyRoom();
+          } else if (msg.type === 'roster_reject') {
+            leaveRoom(true);
+            statusError = msg.message || (isPt() ? 'Sala cheia (4/4).' : 'Room full (4/4).');
+            refreshUiIfOpen();
+          } else if (msg.type === 'rtc_sig') {
+            handleRtcSignal(msg.from, msg.sig);
+          } else {
+            handleGameTransportMsg(msg);
+          }
+        }
+      }
+    });
+
+    sbWs.addEventListener('close', () => {
+      sbConnected = false;
+      sbLobbyJoined = false;
+      sbWs = null;
+      sbPingMs = null;
+      if (sbHbTimer) { clearInterval(sbHbTimer); sbHbTimer = null; }
+      refreshUiIfOpen();
+      sbReconnectTimer = setTimeout(() => { sbReconnectTimer = null; connectSupabase(); }, 3000);
+    });
+
+    sbWs.addEventListener('error', () => { sbConnected = false; });
+  }
+
+  // =========================================================================
+  // TRANSPORT 3: WEBRTC P2P DIRECT DATACHANNELS (ULTRA-LOW PING)
+  // =========================================================================
+  function initRtcPeer(peerId) {
+    if (typeof RTCPeerConnection === 'undefined' || rtcPeers.has(peerId)) return;
+    // Deterministic polite/initiator split by UID comparison (prevents WebRTC glare!)
+    const initiator = String(myUid) < String(peerId);
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const entry = { pc, fastDc: null, relDc: null, pingMs: null, polite: !initiator };
+    rtcPeers.set(peerId, entry);
+
+    const setupDc = (dc, isFast) => {
+      dc.onopen = () => {
+        if (isFast) dc.send(JSON.stringify({ type: 'p2p_ping', t: performance.now() }));
+        updateNetHud();
+        refreshUiIfOpen();
+      };
+      dc.onclose = () => updateNetHud();
+      dc.onmessage = (ev) => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.type === 'p2p_ping') {
+          try { if (dc.readyState === 'open') dc.send(JSON.stringify({ type: 'p2p_pong', t: msg.t })); } catch {}
+          return;
+        }
+        if (msg.type === 'p2p_pong') {
+          entry.pingMs = Math.max(1, Math.round(performance.now() - msg.t));
+          updateNetHud();
+          return;
+        }
+        handleGameTransportMsg(msg);
+      };
+    };
+
+    if (initiator) {
+      // Unordered + 0 retransmits for zero head-of-line delay on movement & bullets!
+      entry.fastDc = pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 });
+      entry.relDc = pc.createDataChannel('rel', { ordered: true });
+      setupDc(entry.fastDc, true);
+      setupDc(entry.relDc, false);
+    } else {
+      pc.ondatachannel = (ev) => {
+        if (ev.channel.label === 'fast') {
+          entry.fastDc = ev.channel;
+          setupDc(ev.channel, true);
+        } else {
+          entry.relDc = ev.channel;
+          setupDc(ev.channel, false);
+        }
+      };
+    }
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && sbRoomTopic) {
+        sbSend(sbRoomTopic, 'broadcast', {
+          type: 'broadcast',
+          event: 'hc',
+          payload: { type: 'rtc_sig', from: myUid, to: peerId, sig: { candidate: ev.candidate } }
+        });
+      }
+    };
+
+    if (initiator) {
+      pc.createOffer()
+        .then((offer) => pc.setLocalDescription(offer))
+        .then(() => {
+          if (sbRoomTopic) {
+            sbSend(sbRoomTopic, 'broadcast', {
+              type: 'broadcast',
+              event: 'hc',
+              payload: { type: 'rtc_sig', from: myUid, to: peerId, sig: { sdp: pc.localDescription } }
+            });
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  function handleRtcSignal(fromId, sig) {
+    if (!sig || routePref === 'supabase') return;
+    if (!rtcPeers.has(fromId)) initRtcPeer(fromId);
+    const entry = rtcPeers.get(fromId);
+    if (!entry) return;
+    const pc = entry.pc;
+
+    if (sig.sdp) {
+      const desc = new RTCSessionDescription(sig.sdp);
+      pc.setRemoteDescription(desc)
+        .then(async () => {
+          if (desc.type === 'offer') {
+            const ans = await pc.createAnswer();
+            await pc.setLocalDescription(ans);
+            if (sbRoomTopic) {
+              sbSend(sbRoomTopic, 'broadcast', {
+                type: 'broadcast',
+                event: 'hc',
+                payload: { type: 'rtc_sig', from: myUid, to: fromId, sig: { sdp: pc.localDescription } }
+              });
+            }
+          }
+        })
+        .catch(() => {});
+    } else if (sig.candidate) {
+      pc.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
+    }
+  }
+
+  function closeRtcPeer(peerId) {
+    const entry = rtcPeers.get(peerId);
+    if (!entry) return;
+    try { entry.fastDc?.close(); } catch {}
+    try { entry.relDc?.close(); } catch {}
+    try { entry.pc?.close(); } catch {}
+    rtcPeers.delete(peerId);
+  }
+
+  function closeAllRtc() {
+    for (const id of Array.from(rtcPeers.keys())) closeRtcPeer(id);
+  }
+
+  // =========================================================================
+  // UNIFIED SMART-ROUTE SENDER (P2P DIRECT -> SUPABASE SA-EAST-1 -> LAN)
+  // =========================================================================
+  function sendGameMsg(msg) {
+    if (activeTransport === 'lan') {
+      return lanSend(msg);
+    }
+
+    if (!sbRoomTopic) return false;
+    const out = { ...msg, from: myUid };
+    const isFast = FAST_TYPES.has(msg.type);
+
+    // Map legacy server message types to peer-facing types when sending directly!
+    if (out.type === 'state') out.type = 'peer_state';
+    else if (out.type === 'fire') out.type = 'peer_fire';
+    else if (out.type === 'hit_foe') out.type = 'peer_hit_foe';
+    else if (out.type === 'skill') out.type = 'peer_skill';
+    else if (out.type === 'banner') out.type = 'peer_banner';
+    else if (out.type === 'floor') out.type = 'peer_floor';
+
+    if (out.type === 'peer_state') {
+      out.id = myUid;
+      out.name = nickname;
+      out.s = {
+        x: msg.x, z: msg.z, yaw: msg.yaw, vx: msg.vx, vz: msg.vz,
+        hp: msg.hp, maxHp: msg.maxHp, gun: msg.gun, skin: msg.skin,
+        roll: msg.roll, alive: msg.alive, floor: msg.floor
+      };
+    } else {
+      out.id = myUid;
+      if (out.type === 'claim_pickup') out.from = myUid;
+    }
+
+    // Targeted message (e.g., hit_foe / claim_pickup to Host only)
+    const targetPeer = (msg.type === 'hit_foe' || msg.type === 'claim_pickup') ? currentRoom?.hostId : null;
+    if (targetPeer && targetPeer !== myUid) {
+      const rtc = rtcPeers.get(targetPeer);
+      const dc = isFast ? rtc?.fastDc : rtc?.relDc;
+      if (routePref !== 'supabase' && dc && dc.readyState === 'open') {
+        try {
+          dc.send(JSON.stringify(out));
+          return true;
+        } catch {}
+      }
+      out.to = targetPeer;
+      return sbSend(sbRoomTopic, 'broadcast', { type: 'broadcast', event: 'hc', payload: out });
+    }
+
+    // Broadcast to room: send via WebRTC P2P to all open peers, and Supabase fallback ONLY if needed!
+    const roomPlayers = currentRoom?.players || [];
+    let needCloud = false;
+    const json = JSON.stringify(out);
+    for (const pl of roomPlayers) {
+      if (pl.id === myUid) continue;
+      const rtc = rtcPeers.get(pl.id);
+      const dc = isFast ? rtc?.fastDc : rtc?.relDc;
+      if (routePref !== 'supabase' && dc && dc.readyState === 'open') {
+        try { dc.send(json); } catch { needCloud = true; }
+      } else {
+        needCloud = true;
+      }
+    }
+
+    if (needCloud || roomPlayers.length <= 1) {
+      return sbSend(sbRoomTopic, 'broadcast', { type: 'broadcast', event: 'hc', payload: out });
+    }
+    return true;
+  }
+
+  // =========================================================================
+  // MESSAGE HANDLER (UNIFIED FOR ALL 3 ROUTES)
+  // =========================================================================
+  function upsertPeer(id, name, s) {
+    if (id === myId) return;
+    let p = peers.get(id);
+    if (!p) {
+      p = {
+        id,
+        name: name || `OPERATIVO-${String(id).slice(-4)}`,
+        tx: s.x, tz: s.z, tyaw: s.yaw,
+        x: s.x, z: s.z, yaw: s.yaw,
+        vx: s.vx || 0, vz: s.vz || 0,
+        hp: s.hp ?? 100, maxHp: s.maxHp ?? 100,
+        gun: s.gun || 'hornet',
+        skin: s.skin || 'rin_classic',
+        roll: s.roll ?? -1,
+        alive: s.alive !== false,
+        floor: s.floor || 1,
+        runPh: 0,
+        runK: 0,
+        lastSeen: performance.now()
+      };
+      peers.set(id, p);
+    } else {
+      if (name) p.name = name;
+      if (p.floor !== s.floor || Math.hypot(s.x - p.x, s.z - p.z) > 8) {
+        p.x = s.x; p.z = s.z; p.yaw = s.yaw;
+      }
+      p.tx = s.x; p.tz = s.z; p.tyaw = s.yaw;
+      p.vx = s.vx || 0; p.vz = s.vz || 0;
+      p.hp = s.hp ?? p.hp;
+      p.maxHp = s.maxHp ?? p.maxHp;
+      p.gun = s.gun || p.gun;
+      p.skin = s.skin || p.skin;
+      p.roll = s.roll ?? -1;
+      p.alive = s.alive !== false;
+      p.floor = s.floor || p.floor;
+      p.lastSeen = performance.now();
+    }
+  }
+
+  function handleGameTransportMsg(msg) {
+    switch (msg.type) {
+      case 'room_joined':
+      case 'room_update':
+        currentRoom = msg.room;
+        statusError = '';
+        if (currentRoom && Array.isArray(currentRoom.players)) {
+          const activeIds = new Set(currentRoom.players.map((pl) => pl.id));
+          for (const id of Array.from(peers.keys())) {
+            if (!activeIds.has(id)) removePeer(id);
+          }
+          for (const pl of currentRoom.players) {
+            if (pl.id !== myId && pl.state) upsertPeer(pl.id, pl.name, pl.state);
+          }
+        }
+        refreshUiIfOpen();
+        break;
+
+      case 'left_room':
+        currentRoom = null;
+        inCoopMatch = false;
+        clearPeers();
+        refreshUiIfOpen();
+        break;
+
+      case 'peer_left':
+        removePeer(msg.id);
+        break;
+
+      case 'error':
+        statusError = msg.message || (isPt() ? 'Erro na sala.' : 'Room error.');
+        lastSoundCb?.('ui_tap');
+        refreshUiIfOpen();
+        break;
+
+      case 'start':
+        if (currentRoom) {
+          currentRoom.started = true;
+          currentRoom.seed = msg.seed;
+          currentRoom.floor = msg.floor || 1;
+        }
+        if (msg.room) currentRoom = msg.room;
+        inCoopMatch = true;
+        statusError = '';
+        respawnTimer = 0;
+        pendingEvents.length = 0;
+        if (activeTransport === 'supabase' && currentRoom?.hostId === myUid) {
+          trackSbRoomPresence();
+          trackSbLobbyRoom();
+        }
+        if (currentRoom && Array.isArray(currentRoom.players)) {
+          for (const pl of currentRoom.players) {
+            if (pl.id !== myId && pl.state) upsertPeer(pl.id, pl.name, pl.state);
+          }
+        }
+        onStartMatchCb?.(msg.seed, msg.floor || 1);
+        break;
+
+      case 'peer_state':
+        if (msg.s) upsertPeer(msg.id, msg.name, msg.s);
+        break;
+
+      case 'world_snap':
+      case 'foe_bullet':
+      case 'claim_pickup':
+      case 'pickup_granted':
+      case 'prop_break':
+      case 'peer_banner':
+      case 'peer_fire':
+      case 'peer_hit_foe':
+      case 'peer_skill':
+        if (inCoopMatch) {
+          if (msg.type === 'world_snap') {
+            for (let i = pendingEvents.length - 1; i >= 0; i--) {
+              if (pendingEvents[i].type === 'world_snap') pendingEvents.splice(i, 1);
+            }
+          }
+          if (pendingEvents.length < 160) pendingEvents.push(msg);
+        }
+        break;
+
+      case 'peer_floor':
+        if (inCoopMatch && msg.floor) {
+          onFloorSyncCb?.(msg.floor);
+        }
+        break;
+    }
+  }
+
+  // =========================================================================
+  // ROOM ACTIONS (CREATE / JOIN / LEAVE / START)
+  // =========================================================================
+  function genCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    return code;
+  }
+
+  function createRoom() {
+    leaveRoom(true);
+    statusError = '';
+    if (routePref === 'lan' || (!sbConnected && lanConnected)) {
+      if (!lanConnected) {
+        statusError = isPt() ? 'Servidor LAN offline.' : 'LAN server offline.';
+        refreshUiIfOpen();
+        return;
+      }
+      activeTransport = 'lan';
+      myId = lanId;
+      lanSend({ type: 'create_room', name: nickname, skin: getMySkinId() });
+      return;
+    }
+
+    if (!sbConnected) {
+      statusError = isPt() ? 'Conectando à nuvem São Paulo... tente em 1s.' : 'Connecting to São Paulo cloud... retry in 1s.';
+      connectSupabase();
+      refreshUiIfOpen();
+      return;
+    }
+
+    activeTransport = 'supabase';
+    myId = myUid;
+    myJoinOrder = 1; // Creator gets lowest order -> guaranteed Host
+    sbRoomCode = genCode();
+    sbRoomTopic = `realtime:hc_room_${sbRoomCode}`;
+    sbRoomMembers.clear();
+    sbRoomMembers.set(myUid, { ...buildMyRosterPayload('roster_pong'), ts: performance.now() });
+    currentRoom = {
+      code: sbRoomCode,
+      hostId: myUid,
+      started: false,
+      seed: Math.floor(Math.random() * 1e9),
+      floor: 1,
+      max: MAX_PLAYERS,
+      players: [{ id: myUid, name: nickname, skin: getMySkinId(), state: null }]
+    };
+    sbJoinChannel(sbRoomTopic, false);
+    trackSbLobbyRoom();
+    refreshUiIfOpen();
+  }
+
+  function joinRoom(rawCode) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) {
+      statusError = isPt() ? 'Digite o código da sala.' : 'Enter the room code.';
+      refreshUiIfOpen();
+      return;
+    }
+
+    leaveRoom(true);
+    statusError = '';
+
+    const isLanOnly = routePref === 'lan' || (!sbConnected && lanConnected);
+    const lanMatch = lanRooms.some((r) => r.code === code);
+    if (isLanOnly || (lanMatch && !sbLobbyRooms.has(code))) {
+      if (!lanConnected) {
+        statusError = isPt() ? 'Servidor LAN offline.' : 'LAN server offline.';
+        refreshUiIfOpen();
+        return;
+      }
+      activeTransport = 'lan';
+      myId = lanId;
+      lanSend({ type: 'join_room', code, name: nickname, skin: getMySkinId() });
+      return;
+    }
+
+    if (!sbConnected) {
+      statusError = isPt() ? 'Sem conexão com Supabase.' : 'Not connected to Supabase.';
+      refreshUiIfOpen();
+      return;
+    }
+
+    const meta = sbLobbyRooms.get(code);
+    if (meta && meta.count >= (meta.max || MAX_PLAYERS)) {
+      statusError = isPt() ? 'Sala cheia (4/4).' : 'Room full (4/4).';
+      refreshUiIfOpen();
+      return;
+    }
+
+    activeTransport = 'supabase';
+    myId = myUid;
+    myJoinOrder = Date.now();
+    sbRoomCode = code;
+    sbRoomTopic = `realtime:hc_room_${code}`;
+    sbRoomMembers.clear();
+    sbRoomMembers.set(myUid, { ...buildMyRosterPayload('roster_pong'), ts: performance.now() });
+    currentRoom = {
+      code,
+      hostId: meta?.hostId || null,
+      started: !!meta?.started,
+      seed: meta?.seed || 0,
+      floor: meta?.floor || 1,
+      max: MAX_PLAYERS,
+      players: [{ id: myUid, name: nickname, skin: getMySkinId(), state: null }]
+    };
+    sbJoinChannel(sbRoomTopic, false);
+    refreshUiIfOpen();
+
+    if (meta?.started && meta?.seed) {
+      inCoopMatch = true;
+      onStartMatchCb?.(meta.seed, meta.floor || 1);
+    }
+  }
+
+  function leaveRoom(silent = false) {
+    closeAllRtc();
+    const prevCode = sbRoomCode;
+    const wasHost = currentRoom?.hostId === myUid;
+    if (activeTransport === 'lan') {
+      lanSend({ type: 'leave_room' });
+    }
+    if (sbRoomTopic) {
+      sbSend(sbRoomTopic, 'broadcast', {
+        type: 'broadcast', event: 'hc', payload: { type: 'roster_bye', from: myUid, id: myUid }
+      });
+      sbLeaveChannel(sbRoomTopic);
+      sbRoomTopic = null;
+      sbRoomCode = null;
+      sbRoomMembers.clear();
+    }
+    currentRoom = null;
+    inCoopMatch = false;
+    clearPeers();
+    if (wasHost && prevCode) closeSbLobbyRoom(prevCode);
+    if (!silent) refreshUiIfOpen();
+  }
+
+  function startMission() {
+    if (!currentRoom) return;
+    if (activeTransport === 'lan') {
+      lanSend({ type: 'start_game' });
+      return;
+    }
+    if (currentRoom.hostId !== myUid) return;
+    const seed = Math.floor(Math.random() * 1e9);
+    const floor = 1;
+    currentRoom.seed = seed;
+    currentRoom.floor = floor;
+    currentRoom.started = true;
+    trackSbRoomPresence();
+    trackSbLobbyRoom();
+    const pkt = { type: 'start', seed, floor, room: currentRoom };
+    sendGameMsg(pkt);
+    handleGameTransportMsg(pkt);
+  }
+
+  // =========================================================================
+  // GAMEPLAY HOOKS & AUTHORITATIVE SYNC
+  // =========================================================================
+  function removePeer(id) {
+    peers.delete(id);
+    closeRtcPeer(id);
+    const el = plateEls.get(id);
+    if (el) { el.remove(); plateEls.delete(id); }
+  }
+
+  function clearPeers() {
+    peers.clear();
+    pendingEvents.length = 0;
+    guestLockInfo = null;
+    guestBlitzLeft = -1;
+    clearNameplates();
+  }
+
+  function clearNameplates() {
+    for (const el of plateEls.values()) el.remove();
+    plateEls.clear();
+    if (netHudEl) { netHudEl.remove(); netHudEl = null; }
+  }
+
+  function ensurePlatesRoot() {
+    if (platesRoot && document.body.contains(platesRoot)) return platesRoot;
+    platesRoot = document.createElement('div');
+    platesRoot.id = 'coop-plates';
+    document.body.appendChild(platesRoot);
+    return platesRoot;
+  }
+
+  function updateNetHud() {
+    const badge = getBestRouteInfo();
+    // Update Lobby ping badge if open
+    const lobbyNet = document.querySelector('#coop.on .coop-ping-pill');
+    if (lobbyNet) {
+      const pTxt = badge.ping !== null ? `${badge.ping} ms` : '—';
+      lobbyNet.textContent = `${badge.label} · ${pTxt}`;
+      lobbyNet.className = 'coop-ping-pill ' + (badge.ping === null ? '' : badge.ping < 45 ? 'good' : badge.ping < 100 ? 'mid' : 'bad');
+    }
+    // Update in-game HUD ping pill during Co-op match
+    if (!inCoopMatch) {
+      if (netHudEl) { netHudEl.remove(); netHudEl = null; }
+      return;
+    }
+    const root = ensurePlatesRoot();
+    if (!netHudEl) {
+      netHudEl = document.createElement('div');
+      netHudEl.id = 'coop-net-hud';
+      root.appendChild(netHudEl);
+    }
+    const ms = badge.ping !== null ? `${badge.ping} ms` : '...';
+    const cls = badge.ping === null ? '' : badge.ping < 45 ? 'good' : badge.ping < 100 ? 'mid' : 'bad';
+    netHudEl.className = `coop-net-hud ${cls}`;
+    netHudEl.innerHTML = `<i></i><span>${badge.label} · ${ms}</span>`;
+  }
+
+  function refreshUiIfOpen() {
+    const el = document.querySelector('#coop.on');
+    if (el) renderCoop(el, lastSoundCb);
+  }
+
+  function refreshRoomListUi() {
+    const coopOn = document.querySelector('#coop.on');
+    if (!coopOn || currentRoom) return;
+    if (document.activeElement?.tagName === 'INPUT') {
+      updateRoomsListOnly(coopOn);
+    } else {
+      renderCoop(coopOn, lastSoundCb);
+    }
+  }
+
+  function setEngineRefs({ Foe, guns, pickupLabels, boostDur, slowBullet }) {
+    FoeCtor = Foe;
+    GunsTable = guns;
+    PickupLabels = pickupLabels;
+    if (boostDur) BoostDur = boostDur;
+    BulletSlowFn = slowBullet;
+  }
+
+  function getAllPlayers(lv) {
+    if (!lv?.player) return [];
+    const arr = [];
+    if (lv.player.alive) arr.push(lv.player);
+    if (inCoopMatch) {
+      const f = lv.depth || 1;
+      for (const p of peers.values()) {
+        if (p.alive && p.floor === f) arr.push(p);
+      }
+    }
+    return arr.length ? arr : [lv.player];
+  }
+
+  function hasLivingTeammate(lv) {
+    if (!inCoopMatch || !lv) return false;
+    const f = lv.depth || 1;
+    for (const p of peers.values()) {
+      if (p.alive && p.floor === f) return true;
+    }
+    return false;
+  }
+
+  function onFloorSetup(lv) {
+    guestLockInfo = null;
+    guestBlitzLeft = -1;
+    respawnTimer = 0;
+    nextNetId = 1;
+    nextPid = 1;
+    if (!inCoopMatch || !lv) return;
+
+    if (isHost()) {
+      for (const f of lv.foes) f._netId = nextNetId++;
+      for (const pk of lv.pickups) pk._pid = nextPid++;
+      worldAccum = WORLD_INTERVAL;
+      if (currentRoom && activeTransport === 'supabase') {
+        currentRoom.floor = lv.depth || 1;
+        trackSbLobbyRoom();
+      }
+    } else if (isGuest()) {
+      lv.foes.length = 0;
+      lv.pickups.length = 0;
+      lv.boss = null;
+    }
+  }
+
+  function onStartSolo() {
+    leaveRoom(true);
+  }
+
+  function onQuitToTitle() {
+    respawnTimer = 0;
+    leaveRoom(true);
+  }
+
+  function notifyFloor(floor) {
+    if (!inCoopMatch || !currentRoom) return;
+    currentRoom.floor = floor;
+    if (activeTransport === 'lan') lanSend({ type: 'floor', floor });
+    else {
+      trackSbRoomPresence();
+      if (currentRoom.hostId === myUid) trackSbLobbyRoom();
+      sendGameMsg({ type: 'floor', floor });
+    }
+  }
+
+  function sendFire(lv, fx, fy, fz, ex, ey, ez, gun, tracer, hitWall, nx, ny, nz) {
+    if (!inCoopMatch) return;
+    sendGameMsg({
+      type: 'fire',
+      fx: r2(fx), fy: r2(fy), fz: r2(fz),
+      ex: r2(ex), ey: r2(ey), ez: r2(ez),
+      gun, tracer, hitWall: !!hitWall,
+      nx: r2(nx), ny: r2(ny), nz: r2(nz),
+      floor: lv?.depth || 1
+    });
+  }
+
+  function sendHitFoe(lv, foe, dmg, dx, dz) {
+    if (!inCoopMatch || applyingRemoteDamage || !foe || !isGuest()) return;
+    sendGameMsg({
+      type: 'hit_foe',
+      nid: foe._netId || 0,
+      fx: r2(foe.x), fz: r2(foe.z),
+      dmg: Math.round(dmg * 10) / 10,
+      dx: r2(dx), dz: r2(dz),
+      floor: lv?.depth || 1
+    });
+  }
+
+  function sendSkill(lv, slot, powerId) {
+    if (!inCoopMatch || !lv?.player) return;
+    const p = lv.player;
+    sendGameMsg({
+      type: 'skill',
+      slot, powerId,
+      x: r2(p.x), z: r2(p.z), yaw: Math.round(p.yaw * 1000) / 1000,
+      floor: lv.depth || 1
+    });
+  }
+
+  function sendFoeBullet(lv, x, y, z, dx, opt) {
+    if (!isHost()) return;
+    sendGameMsg({
+      type: 'foe_bullet',
+      floor: lv?.depth || 1,
+      x: r2(x), y: r2(y), z: r2(z),
+      dx: Math.round(dx * 1000) / 1000,
+      opt
+    });
+  }
+
+  function sendPropBreak(lv, idx, x, y, z, f) {
+    if (!inCoopMatch || applyingRemoteBreak) return;
+    sendGameMsg({
+      type: 'prop_break',
+      idx, x: r2(x), y: r2(y), z: r2(z), f: r2(f),
+      floor: lv?.depth || 1
+    });
+  }
+
+  function sendBanner(lv, title, tone, sub) {
+    if (!isHost()) return;
+    sendGameMsg({ type: 'banner', title, tone, sub, floor: lv?.depth || 1 });
+  }
+
+  function canUsePickup(lv, kind) {
+    const e = lv.player, h = GunsTable;
+    if (!e || !e.alive) return false;
+    switch (kind) {
+      case 'health': case 'healthBig': return e.hp < e.maxHp;
+      case 'armor': case 'armorBig': return e.armor < 100;
+      case 'ammoBullets': return h && e.ammo.bullets < h.kestrel.maxAmmo;
+      case 'ammoShells': return h && e.ammo.shells < h.breaker.maxAmmo;
+      case 'ammoCells': return h && e.ammo.cells < h.lance.maxAmmo;
+      default: return true;
+    }
+  }
+
+  function applyPickupToLocal(lv, pk) {
+    const e = lv.player, h = GunsTable;
+    const t = 1 + 0.5 * e.imp('scav');
+    let r = false, snd = 'pick_ammo', txt = (PickupLabels && PickupLabels[pk.kind]) || pk.kind;
+    const addAmmo = (k, amt, max) =>
+      e.ammo[k] >= max ? false : ((e.ammo[k] = Math.min(max, e.ammo[k] + Math.round(amt * t))), true);
+
+    switch (pk.kind) {
+      case 'health': r = e.heal(15 * t) > 0; snd = 'pick_health'; txt = `+${Math.round(15 * t)} ` + txt; break;
+      case 'healthBig': r = e.heal(40 * t) > 0; snd = 'pick_health'; txt = `+${Math.round(40 * t)} ` + txt; break;
+      case 'armor': if (e.armor < 100) { e.armor = Math.min(100, e.armor + 20); r = true; } snd = 'pick_armor'; break;
+      case 'armorBig': if (e.armor < 100) { e.armor = Math.min(100, e.armor + 60); r = true; } snd = 'pick_armor'; break;
+      case 'ammoBullets': r = h && addAmmo('bullets', 40, h.kestrel.maxAmmo); break;
+      case 'ammoShells': r = h && addAmmo('shells', 8, h.breaker.maxAmmo); break;
+      case 'ammoCells': r = h && addAmmo('cells', 4, h.lance.maxAmmo); break;
+      case 'pRapid': case 'pSpread': case 'pVolt': case 'pBlaze':
+        lv.boost = pk.kind; lv.boostT = BoostDur; r = true; snd = 'pick_power';
+        lv.events.push({ type: 'banner', title: txt, tone: 'ok', sub: `${BoostDur} S` });
+        break;
+      case 'keycard':
+        lv.keycard = true; r = true; snd = 'pick_power';
+        lv.events.push({ type: 'banner', title: 'LIFT KEYCARD', tone: 'ok' });
+        if (isHost()) lv.tryLift();
+        break;
+      case 'cache': {
+        const imp = lv.implantChoices(1)[0];
+        if (!imp) break;
+        lv.applyImplant(imp.id); r = true; snd = 'implant'; txt = imp.name;
+        lv.whiteFlash = 0.1;
+        lv.events.push({ type: 'banner', title: imp.name, tone: 'ok', sub: imp.text.toUpperCase() });
+        break;
+      }
+      case 'wKestrel': case 'wBreaker': case 'wLance': {
+        const gid = pk.kind === 'wKestrel' ? 'kestrel' : pk.kind === 'wBreaker' ? 'breaker' : 'lance';
+        const g = h && h[gid];
+        if (!g) break;
+        if (e.guns.has(gid)) r = addAmmo(g.ammo, g.mag * 2, g.maxAmmo);
+        else {
+          e.guns.add(gid); e.mag[gid] = e.magSize(gid);
+          e.ammo[g.ammo] = Math.min(g.maxAmmo, e.ammo[g.ammo] + g.mag * 2);
+          e.selectGun(gid); r = true;
+          lv.events.push({ type: 'banner', title: g.name, tone: 'ok', sub: 'WEAPON ACQUIRED' });
+        }
+        snd = 'pick_weapon';
+        break;
+      }
+    }
+    if (r) {
+      lv.sfx(snd);
+      lv.pickFlash = 0.18;
+      lv.events.push({ type: 'pickup', text: txt });
+    }
+    return r;
+  }
+
+  function notifyHostPickupTaken(lv, pk) {
+    if (!isHost() || !pk) return;
+    if (!pk._pid) pk._pid = nextPid++;
+    sendGameMsg({ type: 'pickup_granted', pid: pk._pid, by: myId, kind: pk.kind, floor: lv.depth || 1 });
+  }
+
+  function guestCheckPickups(lv) {
+    if (!isGuest() || !lv?.player?.alive) return;
+    const e = lv.player, now = performance.now();
+    for (const pk of lv.pickups) {
+      if (pk.taken || !pk._pid) continue;
+      if (Math.abs(pk.x - e.x) > 1 || Math.abs(pk.z - e.z) > 1 || Math.hypot(pk.x - e.x, pk.z - e.z) > 0.95) continue;
+      if (pk.kind === 'cache') {
+        const reg = lv.level.regionAt(pk.x, pk.z);
+        if (reg >= 0 && lv.plan.rooms[reg]?.role === 'vault' && lv.plan.rooms[reg].state !== 'clear') continue;
+      }
+      if (!canUsePickup(lv, pk.kind)) continue;
+      if (pk._claimAt && now - pk._claimAt < 1200) continue;
+      pk._claimAt = now;
+      sendGameMsg({ type: 'claim_pickup', pid: pk._pid, floor: lv.depth || 1 });
+    }
+  }
+
+  function sendWorldSnap(lv) {
+    const foesArr = [];
+    for (const f of lv.foes) {
+      if (!f._netId) f._netId = nextNetId++;
+      if (!f.alive) continue;
+      foesArr.push([
+        f._netId, f.kind, r2(f.x), r2(f.y), r2(f.z), r2(f.face),
+        Math.ceil(f.hp), Math.ceil(f.maxHp), f.state,
+        r2(f.scale || 1), f.elite ? 1 : 0, f.champion ? 1 : 0, f.awake ? 1 : 0, f.room
+      ]);
+    }
+    const doorsArr = lv.plan.doors.map((d) => [r2(d.open), d.locked ? 1 : 0]);
+    const pickupsArr = [];
+    for (const pk of lv.pickups) {
+      if (!pk._pid) pk._pid = nextPid++;
+      if (pk.taken) continue;
+      pickupsArr.push([pk._pid, pk.kind, r2(pk.x), r2(pk.z)]);
+    }
+    const roomsArr = lv.plan.rooms.map((rm) => [rm.state, lv.roomWave[rm.id] || 0]);
+
+    let lock = lv.lockInfo();
+    if (!lock) {
+      for (const rm of lv.plan.rooms) {
+        if (rm.state === 'locked') {
+          const left = lv.roomAlive(rm.id);
+          lock = { left, wave: (lv.roomWave[rm.id] || 0) + 1, waves: rm.waves.length };
+          if (rm.hold) {
+            const isGen = rm.role === 'generator';
+            lock.hold = {
+              label: isGen ? 'POWERING GENERATOR' : 'UPLINK CHARGING',
+              k: Math.max(0, Math.min(1, (lv.holdT[rm.id] || 0) / (isGen ? 14 : 20))),
+              inside: lv.inHold(rm)
+            };
+          }
+          break;
+        }
+      }
+    }
+
+    sendGameMsg({
+      type: 'world_snap',
+      floor: lv.depth || 1,
+      foes: foesArr,
+      doors: doorsArr,
+      pickups: pickupsArr,
+      rooms: roomsArr,
+      lock: lock || null,
+      blitz: r2(lv.blitzLeft()),
+      score: Math.round(lv.score || 0),
+      obj: lv.objective || '',
+      lift: !!lv.liftOnline,
+      gens: lv.gens || 0,
+      keycard: !!lv.keycard
+    });
+  }
+
+  function applyWorldSnap(lv, snap) {
+    if (!isGuest() || !lv || (snap.floor && snap.floor !== lv.depth)) return;
+
+    const seenNids = new Set();
+    const byId = new Map();
+    for (const f of lv.foes) if (f._netId) byId.set(f._netId, f);
+
+    for (const row of (snap.foes || [])) {
+      const [nid, kind, x, y, z, face, hp, maxHp, state, scale, elite, champion, awake, room] = row;
+      seenNids.add(nid);
+      let f = byId.get(nid);
+      if (!f && FoeCtor) {
+        f = new FoeCtor(kind, x, z, room, !!elite, lv.depth);
+        f._netId = nid; f.champion = !!champion; f.scale = scale;
+        f.maxHp = maxHp; f.hp = hp; f.y = y; f.face = face;
+        f.state = state; f.awake = !!awake;
+        f._tx = x; f._ty = y; f._tz = z; f._tface = face;
+        lv.foes.push(f);
+        if (kind === 'matriarch') lv.boss = f;
+        if (state === 'spawn') lv.fx.glitch?.(x, z, 1.4);
+      } else if (f) {
+        if (hp < f.hp) f.flash = 0.8;
+        f.hp = hp; f.maxHp = maxHp; f.state = state; f.awake = !!awake;
+        f.scale = scale; f.champion = !!champion; f.alive = true; f.hidden = false;
+        if (Math.hypot(x - f.x, z - f.z) > 6) { f.x = x; f.y = y; f.z = z; f.face = face; }
+        f._tx = x; f._ty = y; f._tz = z; f._tface = face;
+      }
+    }
+
+    for (const f of lv.foes) {
+      if (f.alive && f._netId && !seenNids.has(f._netId)) {
+        f.hp = 0; f.alive = false; f.state = 'dead'; f.deadT = 0;
+        lv.fx.sparks?.(f.x, f.cy || 1, f.z, 0, 1, 0, 8, 6);
+        lv.sfx?.(f.def?.die || 'robot_die', f.x, f.z, 0.7);
+      }
+    }
+
+    if (Array.isArray(snap.doors)) {
+      let doorChanged = false;
+      for (let i = 0; i < lv.plan.doors.length && i < snap.doors.length; i++) {
+        const d = lv.plan.doors[i], [open, locked] = snap.doors[i];
+        if (d.locked !== !!locked) doorChanged = true;
+        d.locked = !!locked;
+        d._targetOpen = open;
+      }
+      if (doorChanged) lv.doorStamp++;
+    }
+
+    if (Array.isArray(snap.pickups)) {
+      const seenPids = new Set();
+      const pkById = new Map();
+      for (const pk of lv.pickups) if (pk._pid) pkById.set(pk._pid, pk);
+      for (const [pid, kind, x, z] of snap.pickups) {
+        seenPids.add(pid);
+        let pk = pkById.get(pid);
+        if (!pk) {
+          pk = { _pid: pid, kind, x, z, taken: false, t: 0 };
+          lv.pickups.push(pk);
+        } else {
+          pk.x = x; pk.z = z; pk.taken = false;
+        }
+      }
+      for (const pk of lv.pickups) {
+        if (!pk._pid || !seenPids.has(pk._pid)) pk.taken = true;
+      }
+    }
+
+    if (Array.isArray(snap.rooms)) {
+      for (let i = 0; i < lv.plan.rooms.length && i < snap.rooms.length; i++) {
+        lv.plan.rooms[i].state = snap.rooms[i][0];
+        lv.roomWave[i] = snap.rooms[i][1];
+      }
+    }
+    lv.score = snap.score ?? lv.score;
+    if (snap.obj) lv.objective = snap.obj;
+    lv.liftOnline = !!snap.lift;
+    lv.gens = snap.gens ?? lv.gens;
+    lv.keycard = !!snap.keycard;
+    guestLockInfo = snap.lock || null;
+    guestBlitzLeft = snap.blitz ?? -1;
+  }
+
+  function applyGuestFrame(lv, dt) {
+    if (!isGuest() || !lv) return;
+    const kPos = 1 - Math.exp(-16 * dt);
+    const kYaw = 1 - Math.exp(-18 * dt);
+    for (const f of lv.foes) {
+      if (!f.alive) { f.deadT = (f.deadT || 0) + dt; continue; }
+      if (f._tx !== undefined) {
+        f.x += (f._tx - f.x) * kPos;
+        f.y += (f._ty - f.y) * kPos;
+        f.z += (f._tz - f.z) * kPos;
+        let df = f._tface - f.face;
+        while (df > Math.PI) df -= Math.PI * 2;
+        while (df < -Math.PI) df += Math.PI * 2;
+        f.face += df * kYaw;
+      }
+      f.t = (f.t || 0) + dt;
+      f.flash = Math.max(0, (f.flash || 0) - dt * 5);
+    }
+    for (const d of lv.plan.doors) {
+      if (d._targetOpen !== undefined) d.open += (d._targetOpen - d.open) * Math.min(1, dt * 16);
+    }
+    guestCheckPickups(lv);
+  }
+
+  function tick(lv, dt) {
+    if (!inCoopMatch || !lv || !lv.player) return;
+
+    if (!lv.player.alive && hasLivingTeammate(lv)) {
+      respawnTimer += dt;
+      if (respawnTimer >= 5.5) {
+        respawnTimer = 0;
+        const alivePeer = Array.from(peers.values()).find((p) => p.alive && p.floor === (lv.depth || 1));
+        if (alivePeer) {
+          lv.player.alive = true;
+          lv.player.hp = Math.round(lv.player.maxHp * 0.65);
+          lv.player.x = alivePeer.x;
+          lv.player.z = alivePeer.z;
+          lv.player.ghostT = 2.5;
+          lv.mode = 'play';
+          lv.modeT = 0;
+          lv.sfx?.('implant', lv.player.x, lv.player.z, 0.9);
+          lv.fx.glitch?.(lv.player.x, lv.player.z, 1.8, [0.4, 1.5, 1.0], 0.5);
+          lv.events.push({ type: 'banner', title: isPt() ? 'RENASCIDO' : 'RESPAWNED', tone: 'ok', sub: isPt() ? 'ESQUADRÃO ATIVO' : 'SQUAD ACTIVE' });
+        }
+      }
+    } else {
+      respawnTimer = 0;
+    }
+
+    sendAccum += dt;
+    if (sendAccum >= SEND_INTERVAL) {
+      sendAccum = 0;
+      const p = lv.player;
+      sendGameMsg({
+        type: 'state',
+        x: Math.round(p.x * 1000) / 1000,
+        z: Math.round(p.z * 1000) / 1000,
+        yaw: Math.round(p.shownYaw() * 1000) / 1000,
+        vx: r2(p.vx), vz: r2(p.vz),
+        hp: Math.round(p.hp), maxHp: Math.round(p.maxHp),
+        gun: p.gun, skin: getMySkinId(),
+        roll: p.alive ? (p.rollU >= 0 ? r2(p.rollU) : -1) : -1,
+        alive: !!p.alive,
+        floor: lv.depth || 1
+      });
+    }
+
+    if (isHost()) {
+      worldAccum += dt;
+      if (worldAccum >= WORLD_INTERVAL) {
+        worldAccum = 0;
+        sendWorldSnap(lv);
+      }
+    }
+
+    const kPos = 1 - Math.exp(-18 * dt);
+    const kYaw = 1 - Math.exp(-20 * dt);
+    const now = performance.now();
+    for (const [id, p] of peers) {
+      if (now - p.lastSeen > 12000) { removePeer(id); continue; }
+      const predX = p.tx + p.vx * 0.025;
+      const predZ = p.tz + p.vz * 0.025;
+      const prevX = p.x, prevZ = p.z;
+      p.x += (predX - p.x) * kPos;
+      p.z += (predZ - p.z) * kPos;
+      let dy = p.tyaw - p.yaw;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      p.yaw += dy * kYaw;
+      const stepDist = Math.hypot(p.x - prevX, p.z - prevZ);
+      const spd = dt > 0 ? stepDist / dt : 0;
+      p.runK += (Math.min(1, spd / 5.5) - p.runK) * Math.min(1, dt * 10);
+      p.runPh = (p.runPh + stepDist * 0.65) % 1;
+    }
+
+    while (pendingEvents.length) {
+      const ev = pendingEvents.shift();
+      if (ev.floor && ev.floor !== lv.depth) continue;
+
+      if (ev.type === 'world_snap') {
+        applyWorldSnap(lv, ev);
+      } else if (ev.type === 'foe_bullet' && isGuest()) {
+        if (ev.opt) lv.bullets.spawn(ev.x, ev.y, ev.z, ev.dx, lv.td && BulletSlowFn ? BulletSlowFn(ev.opt) : ev.opt);
+      } else if (ev.type === 'claim_pickup' && isHost()) {
+        const pk = lv.pickups.find((x) => x._pid === ev.pid && !x.taken);
+        if (pk) {
+          pk.taken = true;
+          if (pk.kind === 'keycard') { lv.keycard = true; lv.tryLift(); }
+          sendGameMsg({ type: 'pickup_granted', pid: pk._pid, by: ev.from, kind: pk.kind, floor: lv.depth || 1 });
+        }
+      } else if (ev.type === 'pickup_granted') {
+        const pk = lv.pickups.find((x) => x._pid === ev.pid);
+        if (pk) pk.taken = true;
+        if (ev.kind === 'keycard') lv.keycard = true;
+        if (ev.by === myId && isGuest()) applyPickupToLocal(lv, pk || { kind: ev.kind });
+      } else if (ev.type === 'prop_break') {
+        if (lv.breakage && !lv.breakage.broken[ev.idx]) {
+          applyingRemoteBreak = true;
+          try { lv.breakage.break(ev.idx, ev.x, ev.y, ev.z, ev.f || 4); }
+          finally { applyingRemoteBreak = false; }
+        }
+      } else if (ev.type === 'peer_banner' && isGuest()) {
+        lv.events.push({ type: 'banner', title: ev.title, tone: ev.tone || 'info', sub: ev.sub });
+      } else if (ev.type === 'peer_fire') {
+        const col = Array.isArray(ev.tracer) ? ev.tracer : [1, 0.8, 0.5];
+        lv.fx.tracer?.(ev.fx, ev.fy, ev.fz, ev.ex, ev.ey, ev.ez, col, ev.gun === 'lance' ? 0.14 : 0.07);
+        lv.fx.flash?.(ev.fx, ev.fy, ev.fz, 1.6, 1.0, 0.45, 5, 0.06);
+        lv.fx.sparks?.(ev.ex, ev.ey, ev.ez, ev.nx || 0, ev.ny || 1, ev.nz || 0, 3, 5);
+        if (ev.hitWall) lv.fx.spawn?.('fx_spark', ev.ex, ev.ey, ev.ez, { scale: 0.45, rate: 1.1 });
+        lv.sfx?.(ev.gun || 'hornet', ev.fx, ev.fz, 0.72);
+      } else if (ev.type === 'peer_hit_foe' && isHost()) {
+        let target = ev.nid ? lv.foes.find((f) => f.alive && f._netId === ev.nid) : null;
+        if (!target) {
+          let bestD = 3.0;
+          for (const f of lv.foes) {
+            if (!f.alive || f.hidden) continue;
+            const d = Math.hypot(f.x - ev.fx, f.z - ev.fz);
+            if (d < bestD) { bestD = d; target = f; }
+          }
+        }
+        if (target) {
+          applyingRemoteDamage = true;
+          try {
+            if (target.damage(lv, ev.dmg, ev.dx, ev.dz)) lv.onKill(target);
+            lv.fx.sparks?.(target.x, target.cy, target.z, -ev.dx, 0.4, -ev.dz, 3, 6);
+          } finally { applyingRemoteDamage = false; }
+        }
+      } else if (ev.type === 'peer_skill') {
+        const colMap = {
+          cryo_nova: [0.4, 1.25, 1.8], aegis_pulse: [0.4, 1.5, 1.0],
+          emp_shock: [0.95, 0.5, 1.8], orbital_strike: [1.8, 0.45, 0.75],
+          fury_boost: [1.8, 1.2, 0.35], overdrive: [0.5, 1.5, 1.3],
+          arc: [0.5, 1.2, 1.6], flare: [1.8, 0.7, 0.25], plasma_barrage: [1.8, 0.7, 0.25]
+        };
+        const c = colMap[ev.powerId] || [0.5, 1.3, 1.6];
+        lv.fx.flash?.(ev.x, 1.1, ev.z, c[0], c[1], c[2], 6.5, 0.3);
+        lv.fx.glitch?.(ev.x, ev.z, 1.8, c, 0.45);
+        lv.sfx?.(ev.powerId === 'flare' || ev.powerId === 'plasma_barrage' ? 'flare_throw' : 'arc', ev.x, ev.z, 0.75);
+      }
+    }
+  }
+
+  function drawPeers(renderer, lv, td, gunsList, three) {
+    if (!inCoopMatch || !renderer?.cast?.has('rin') || !lv) return;
+    const myFloor = lv.depth || 1;
+    const shop = window.__HC_SHOP;
+
+    for (const p of peers.values()) {
+      if (p.floor !== myFloor) continue;
+      const o = renderer.cast.take('rin');
+      o.group.position.set(p.x, 0, p.z);
+      o.group.rotation.set(0, p.yaw + Math.PI, 0);
+      o.group.scale.setScalar(td?.modelScale || 1.25);
+      o.paint.uniforms.uFlash.value = 0;
+
+      const sk = shop?.getSkinById?.(p.skin);
+      if (sk) {
+        o.paint.uniforms.uSkinActive.value = sk.active ?? 0;
+        o.paint.uniforms.uSkinHair.value.set(sk.hair[0], sk.hair[1], sk.hair[2]);
+        o.paint.uniforms.uSkinSuit.value.set(sk.suit[0], sk.suit[1], sk.suit[2]);
+        o.paint.uniforms.uSkinAccent.value.set(sk.accent[0], sk.accent[1], sk.accent[2]);
+        o.paint.uniforms.uSkinRim.value.set(sk.rim[0], sk.rim[1], sk.rim[2]);
+        shop.syncRinGear(o, three, sk.id);
+      }
+
+      for (const gId of gunsList) o.bone[gId]?.scale.setScalar(+(gId === p.gun));
+
+      const b = o.bone;
+      if (!p.alive) {
+        if (b.hips) { b.hips.position.y = 0.25; b.hips.rotation.x = -1.35; }
+      } else if (p.roll >= 0) {
+        if (b.hips) { b.hips.position.y = 0.72; b.hips.rotation.x = p.roll * Math.PI * 2; }
+      } else {
+        const swing = Math.sin(p.runPh * Math.PI * 2) * 0.55 * p.runK;
+        if (b.thigh_L) b.thigh_L.rotation.x = swing;
+        if (b.thigh_R) b.thigh_R.rotation.x = -swing;
+        if (b.shin_L) b.shin_L.rotation.x = Math.max(0, -swing * 0.9);
+        if (b.shin_R) b.shin_R.rotation.x = Math.max(0, swing * 0.9);
+        if (b.chest) b.chest.rotation.set(0.08 * p.runK, 0, 0);
+        if (b.upperarm_R) b.upperarm_R.rotation.set(-1.15, 0, 0);
+        if (b.upperarm_L) b.upperarm_L.rotation.set(-1.05, 0.25, 0);
+      }
+
+      o.group.updateMatrixWorld(true);
+      renderer.shadows.add(p.x, p.z, 0.8, 0.72);
+    }
+  }
+
+  function updateNameplates(lv, td) {
+    if (!inCoopMatch || !lv || !td || !td.screenOf) {
+      if (plateEls.size) clearNameplates();
+      return;
+    }
+    const root = ensurePlatesRoot();
+    updateNetHud();
+    const myFloor = lv.depth || 1;
+    const shop = window.__HC_SHOP;
+    const seen = new Set();
+
+    const renderPlate = (key, name, hp, maxHp, alive, x, z, skinId, isSelf) => {
+      seen.add(key);
+      const pos = td.screenOf(x, 2.35, z);
+      let el = plateEls.get(key);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'coop-plate' + (isSelf ? ' self' : '');
+        el.innerHTML = `<div class="cp-nm"><i class="cp-dot"></i><span></span></div><div class="cp-bar"><b></b></div>`;
+        root.appendChild(el);
+        plateEls.set(key, el);
+      }
+      if (!pos || pos.x < -80 || pos.y < -60 || pos.x > window.innerWidth + 80 || pos.y > window.innerHeight + 60) {
+        el.style.display = 'none';
+        return;
+      }
+      const pct = Math.max(0, Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100)));
+      const sk = shop?.getSkinById?.(skinId);
+      const col = sk?.portraitGlow || '#86ffbe';
+      el.style.display = 'flex';
+      el.style.transform = `translate(${Math.round(pos.x)}px, ${Math.round(pos.y)}px) translate(-50%, -100%)`;
+      el.querySelector('.cp-dot').style.background = col;
+      const downTxt = isSelf && respawnTimer > 0
+        ? `${name} (${Math.ceil(5.5 - respawnTimer)}s)`
+        : `${name} (${isPt() ? 'ABATIDO' : 'DOWN'})`;
+      el.querySelector('.cp-nm span').textContent = alive ? name : downTxt;
+      const bar = el.querySelector('.cp-bar b');
+      bar.style.width = `${pct}%`;
+      bar.style.background = pct > 50 ? '#6effbe' : pct > 25 ? '#ffd24d' : '#ff4d66';
+    };
+
+    const lp = lv.player;
+    renderPlate('self', nickname, lp.hp, lp.maxHp, lp.alive, lp.x, lp.z, getMySkinId(), true);
+
+    for (const p of peers.values()) {
+      if (p.floor !== myFloor) continue;
+      renderPlate(p.id, p.name, p.hp, p.maxHp, p.alive, p.x, p.z, p.skin, false);
+    }
+
+    for (const [key, el] of plateEls) {
+      if (!seen.has(key)) { el.remove(); plateEls.delete(key); }
+    }
+  }
+
+  // =========================================================================
+  // CO-OP LOBBY UI WITH ROUTE SELECTOR & LIVE PING
+  // =========================================================================
+  function buildRoomsHtml(pt) {
+    const rooms = getMergedRooms();
+    return rooms.length
+      ? rooms.map((rm) => `
+          <div class="coop-room-row">
+            <div class="coop-room-info">
+              <span class="coop-code-tag">${rm.code}</span>
+              <span class="coop-host">HOST: <b>${rm.hostName}</b></span>
+              <span class="coop-state">${rm.via === 'lan' ? 'LAN' : 'SP-CLOUD'} · ${rm.started ? (pt ? `EM MISSÃO (B${rm.floor})` : `IN MISSION (B${rm.floor})`) : (pt ? 'AGUARDANDO' : 'WAITING')}</span>
+            </div>
+            <div class="coop-room-right">
+              <span class="coop-cnt">${rm.count}/${rm.max}</span>
+              <button type="button" class="shop-btn ${rm.count >= rm.max ? 'dis' : ''}" data-join-code="${rm.code}" ${rm.count >= rm.max ? 'disabled' : ''}>${rm.count >= rm.max ? (pt ? 'CHEIA' : 'FULL') : (pt ? 'ENTRAR' : 'JOIN')}</button>
+            </div>
+          </div>
+        `).join('')
+      : `<div class="inv-empty">${pt ? 'Nenhuma sala aberta no momento. Crie uma sala e chame até 3 amigos!' : 'No open rooms yet. Create a room and invite up to 3 friends!'}</div>`;
+  }
+
+  function bindJoinRoomButtons(root) {
+    const nickIn = root.querySelector('#coop-nick-in');
+    root.querySelectorAll('[data-join-code]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        saveNickname(nickIn?.value || nickname);
+        joinRoom(btn.dataset.joinCode);
+        lastSoundCb?.('ui_ok');
+      });
+    });
+  }
+
+  function updateRoomsListOnly(container) {
+    const listEl = container?.querySelector('.coop-rooms');
+    if (!listEl) return;
+    listEl.innerHTML = buildRoomsHtml(isPt());
+    bindJoinRoomButtons(container);
+  }
+
+  function renderCoop(rootEl, onSound, fetchRooms = false) {
+    const container = rootEl || document.querySelector('#coop');
+    if (!container) return;
+    if (onSound) lastSoundCb = onSound;
+    connect();
+    if (fetchRooms && lanConnected && !currentRoom) lanSend({ type: 'list_rooms' });
+
+    const pt = isPt();
+    const body = container.querySelector('.coop-body');
+    if (!body) return;
+
+    const badge = getBestRouteInfo();
+    const statusBadge = sbConnected
+      ? `<span class="coop-status on">● ${pt ? 'NUVEM SÃO PAULO (SA-EAST-1) ONLINE' : 'SÃO PAULO CLOUD ONLINE'}</span>`
+      : lanConnected
+        ? `<span class="coop-status on">● ${pt ? 'SERVIDOR LAN ONLINE' : 'LAN SERVER ONLINE'}</span>`
+        : `<span class="coop-status off">○ ${pt ? 'CONECTANDO...' : 'CONNECTING...'}</span>`;
+
+    const pingClass = badge.ping === null ? '' : badge.ping < 45 ? 'good' : badge.ping < 100 ? 'mid' : 'bad';
+    const pingPill = `<span class="coop-ping-pill ${pingClass}">${badge.label} · ${badge.ping !== null ? badge.ping + ' ms' : '—'}</span>`;
+
+    const routesHtml = `
+      <div class="coop-route-bar">
+        <span class="coop-r-lbl">${pt ? 'ROTA DE PING:' : 'PING ROUTE:'}</span>
+        <button type="button" class="coop-r-btn ${routePref === 'auto' ? 'on' : ''}" data-route="auto">${pt ? 'AUTO (MENOR PING)' : 'AUTO (LOWEST PING)'}</button>
+        <button type="button" class="coop-r-btn ${routePref === 'p2p' ? 'on' : ''}" data-route="p2p">P2P (${pt ? 'DIRETO' : 'DIRECT'})</button>
+        <button type="button" class="coop-r-btn ${routePref === 'supabase' ? 'on' : ''}" data-route="supabase">SUPABASE SP (${sbPingMs !== null ? sbPingMs + 'ms' : '...'})</button>
+        <button type="button" class="coop-r-btn ${routePref === 'lan' ? 'on' : ''}" data-route="lan">LAN (${lanConnected ? (lanPingMs ?? 1) + 'ms' : 'OFF'})</button>
+      </div>
+    `;
+
+    const errHtml = statusError ? `<div class="coop-err">${statusError}</div>` : '';
+
+    if (!currentRoom) {
+      body.innerHTML = `
+        <div class="coop-top">${statusBadge}${pingPill}</div>
+        ${routesHtml}
+        ${errHtml}
+        <div class="coop-nick-row">
+          <label>${pt ? 'SEU NICKNAME' : 'YOUR NICKNAME'}</label>
+          <input type="text" class="coop-input" id="coop-nick-in" maxlength="16" value="${nickname}" placeholder="NICKNAME">
+          <button type="button" class="shop-btn eq" id="coop-create-btn">${pt ? '+ CRIAR SALA (4 JOGADORES)' : '+ CREATE ROOM (4 PLAYERS)'}</button>
+        </div>
+        <div class="coop-join-row">
+          <input type="text" class="coop-input code" id="coop-code-in" maxlength="4" placeholder="${pt ? 'CÓDIGO (EX: AQ42)' : 'CODE (E.G. AQ42)'}">
+          <button type="button" class="shop-btn" id="coop-join-btn">${pt ? 'ENTRAR NA SALA' : 'JOIN ROOM'}</button>
+          <button type="button" class="shop-btn" id="coop-refresh-btn">${pt ? 'ATUALIZAR' : 'REFRESH'}</button>
+        </div>
+        <div class="inv-sec-title">${pt ? 'SALAS ONLINE (GLOBAL + LAN)' : 'ONLINE ROOMS (CLOUD + LAN)'}</div>
+        <div class="coop-rooms">${buildRoomsHtml(pt)}</div>
+      `;
+
+      const nickIn = body.querySelector('#coop-nick-in');
+      nickIn?.addEventListener('input', () => {
+        const clean = String(nickIn.value || '').replace(/[^\w\sÀ-ÿ.-]/g, '').slice(0, 16);
+        if (clean.trim()) nickname = clean.trim();
+      });
+      nickIn?.addEventListener('change', () => saveNickname(nickIn.value));
+      nickIn?.addEventListener('keydown', (e) => e.stopPropagation());
+
+      const codeIn = body.querySelector('#coop-code-in');
+      codeIn?.addEventListener('keydown', (e) => e.stopPropagation());
+
+      body.querySelector('#coop-create-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        saveNickname(nickIn?.value || nickname);
+        createRoom();
+        lastSoundCb?.('ui_ok');
+      });
+
+      body.querySelector('#coop-join-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        saveNickname(nickIn?.value || nickname);
+        joinRoom(codeIn?.value || '');
+        lastSoundCb?.('ui_ok');
+      });
+
+      body.querySelector('#coop-refresh-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (lanConnected) lanSend({ type: 'list_rooms' });
+        if (sbConnected && sbLobbyJoined) {
+          sbSend('realtime:hc_lobby_v1', 'broadcast', {
+            type: 'broadcast', event: 'sb_ping', payload: { from: myUid, t: performance.now() }
+          });
+          sbSend('realtime:hc_lobby_v1', 'broadcast', {
+            type: 'broadcast', event: 'lobby', payload: { type: 'lobby_query', from: myUid }
+          });
+        }
+        renderCoop(container, onSound);
+        lastSoundCb?.('ui_tap');
+      });
+
+      bindJoinRoomButtons(body);
+    } else {
+      const hostNow = currentRoom.hostId === myId;
+      const players = currentRoom.players || [];
+      const shop = window.__HC_SHOP;
+      let slotsHtml = '';
+      for (let i = 0; i < 4; i++) {
+        const pl = players[i];
+        if (pl) {
+          const prev = shop?.getSkinPreview?.(pl.skin) || '';
+          const imgHtml = prev.startsWith('data:') ? `<img class="skin3d-img" src="${prev}" alt="">` : prev;
+          const skObj = shop?.getSkinById?.(pl.skin);
+          const skName = skObj ? (pt ? skObj.namePt : skObj.nameEn) : pl.skin;
+          const rtc = rtcPeers.get(pl.id);
+          const p2pOk = rtc?.fastDc?.readyState === 'open';
+          const routeTag = pl.id === myId ? '' : (p2pOk ? ` · P2P ${rtc.pingMs ?? ''}ms` : ' · SP');
+          slotsHtml += `
+            <div class="coop-slot filled ${pl.id === myId ? 'me' : ''}">
+              <div class="ico-wrap sm">${imgHtml}</div>
+              <div class="coop-slot-info">
+                <div class="shop-nm">${pl.name}</div>
+                <div class="shop-tx">${skName}${routeTag}</div>
+              </div>
+              <span class="inv-badge">${pl.id === currentRoom.hostId ? 'HOST' : pl.id === myId ? (pt ? 'VOCÊ' : 'YOU') : `P${i + 1}`}</span>
+            </div>
+          `;
+        } else {
+          slotsHtml += `
+            <div class="coop-slot empty">
+              <div class="slot-empty">${pt ? `SLOT ${i + 1} · AGUARDANDO AMIGO...` : `SLOT ${i + 1} · WAITING FOR FRIEND...`}</div>
+            </div>
+          `;
+        }
+      }
+
+      body.innerHTML = `
+        <div class="coop-top">${statusBadge}${pingPill}</div>
+        ${routesHtml}
+        ${errHtml}
+        <div class="coop-room-banner">
+          <div>
+            <span class="coop-lbl">${pt ? 'CÓDIGO DA SALA (PASSE PARA OS AMIGOS)' : 'ROOM CODE (SHARE WITH FRIENDS)'}</span>
+            <strong class="coop-big-code">${currentRoom.code}</strong>
+          </div>
+          <div class="coop-room-actions">
+            <button type="button" class="shop-btn" id="coop-copy-btn">${pt ? 'COPIAR CÓDIGO' : 'COPY CODE'}</button>
+            <button type="button" class="shop-btn dis-red" id="coop-leave-btn">${pt ? 'SAIR DA SALA' : 'LEAVE ROOM'}</button>
+          </div>
+        </div>
+        <div class="inv-sec-title">${pt ? `ESQUADRÃO (${players.length}/4 JOGADORES)` : `SQUAD (${players.length}/4 PLAYERS)`}</div>
+        <div class="coop-squad">${slotsHtml}</div>
+        <div class="coop-start-wrap">
+          ${hostNow
+            ? `<button type="button" class="shop-btn eq big" id="coop-start-btn">${pt ? '▶ INICIAR MISSÃO COOP' : '▶ START CO-OP MISSION'}</button>`
+            : `<div class="coop-wait">${pt ? 'Aguardando o HOST iniciar a missão...' : 'Waiting for the HOST to start the mission...'}</div>`}
+        </div>
+      `;
+
+      body.querySelector('#coop-copy-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        navigator.clipboard?.writeText(currentRoom.code).catch(() => {});
+        e.target.textContent = pt ? 'COPIADO ✓' : 'COPIED ✓';
+        lastSoundCb?.('ui_ok');
+      });
+
+      body.querySelector('#coop-leave-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        leaveRoom();
+        lastSoundCb?.('ui_tap');
+      });
+
+      body.querySelector('#coop-start-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startMission();
+        lastSoundCb?.('implant');
+      });
+    }
+
+    body.querySelectorAll('[data-route]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setRoutePref(btn.dataset.route);
+        lastSoundCb?.('ui_tap');
+      });
+    });
+  }
+
+  function connect() {
+    connectSupabase();
+    connectLan();
+    if (!pingTimer) {
+      pingTimer = setInterval(() => {
+        if (lanConnected) lanSend({ type: 'lan_ping', t: performance.now() });
+        if (sbConnected && sbLobbyJoined) {
+          sbSend('realtime:hc_lobby_v1', 'broadcast', {
+            type: 'broadcast', event: 'sb_ping', payload: { from: myUid, t: performance.now() }
+          });
+          if (currentRoom && activeTransport === 'supabase' && currentRoom.hostId === myUid) {
+            trackSbLobbyRoom();
+          }
+        }
+        if (sbConnected && sbRoomTopic) {
+          trackSbRoomPresence('roster_pong');
+          rebuildSbRoomFromPresences();
+        }
+        for (const rtc of rtcPeers.values()) {
+          if (rtc.fastDc && rtc.fastDc.readyState === 'open') {
+            try { rtc.fastDc.send(JSON.stringify({ type: 'p2p_ping', t: performance.now() })); } catch {}
+          }
+        }
+      }, 2500);
+    }
+  }
+
+  setTimeout(connect, 250);
+
+  window.__HC_COOP = {
+    SB_URL,
+    get active() { return inCoopMatch; },
+    get connected() { return sbConnected || lanConnected; },
+    get isHost() { return isHost(); },
+    get isGuest() { return isGuest(); },
+    get guestLockInfo() { return guestLockInfo; },
+    get guestBlitzLeft() { return guestBlitzLeft; },
+    get room() { return currentRoom; },
+    get peers() { return peers; },
+    get nickname() { return nickname; },
+    get routeInfo() { return getBestRouteInfo(); },
+    setEngineRefs,
+    setCallbacks({ onStartMatch, onFloorSync }) {
+      onStartMatchCb = onStartMatch;
+      onFloorSyncCb = onFloorSync;
+    },
+    connect,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    startMission,
+    setRoutePref,
+    saveNickname,
+    getAllPlayers,
+    hasLivingTeammate,
+    onFloorSetup,
+    onStartSolo,
+    onQuitToTitle,
+    notifyFloor,
+    notifyHostPickupTaken,
+    sendFire,
+    sendHitFoe,
+    sendSkill,
+    sendFoeBullet,
+    sendPropBreak,
+    sendBanner,
+    applyGuestFrame,
+    tick,
+    drawPeers,
+    updateNameplates,
+    clearNameplates,
+    renderCoop
+  };
+})();
