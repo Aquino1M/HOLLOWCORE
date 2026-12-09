@@ -43,159 +43,16 @@
   const SKIN_3D_PREVIEWS = {};
 
   function skinIconSvg(skin) {
-    if (SKIN_3D_PREVIEWS[skin.id]) {
-      return `<img class="skin3d-img" src="${SKIN_3D_PREVIEWS[skin.id]}" alt="" draggable="false">`;
+    const src = skin?.art || SKIN_3D_PREVIEWS[skin?.id];
+    if (src) {
+      const col = skin?.portraitGlow || '#86ffbe';
+      return `<img class="skin3d-img" src="${src}" alt="" draggable="false" style="border:2px solid ${col}bb;box-shadow:0 0 14px ${col}44">`;
     }
     return SKIN_ICONS[skin.id] || SKIN_ICONS.rin_classic;
   }
 
-  // Render real 3D portraits of all 6 skins using the game's loaded rin.glb + anime shader!
-  function generateSkinPreviews(cast, gl, U, three) {
-    if (!cast || !cast.has || !cast.has('rin') || !gl || !three) return;
-    try {
-      const S = 200;
-      const rt = new three.RT(S, S);
-      const scene = new three.Scene();
-      const cam = new three.Camera(36, 1, 0.1, 20);
-      cam.position.set(0, 1.18, 2.72);
-      cam.lookAt(0, 1.02, 0);
-
-      cast.begin();
-      const o = cast.take('rin');
-      const prevParent = o.group.parent;
-      scene.add(o.group);
-
-      // Provide a valid 1x1 bright studio lightmap texture so km shader never samples null uLight at boot!
-      const lmCvs = document.createElement('canvas');
-      lmCvs.width = 2;
-      lmCvs.height = 2;
-      const lmCtx = lmCvs.getContext('2d');
-      lmCtx.fillStyle = '#d8e4e8';
-      lmCtx.fillRect(0, 0, 2, 2);
-      const whiteTex = new three.Texture(lmCvs);
-      whiteTex.needsUpdate = true;
-
-      // Save U uniforms & clear color
-      const prevLight = U.uLight.value;
-      const prevShadowOn = U.uShadowOn.value;
-      const prevAmb = U.uAmbient.value.clone();
-      const prevFog = U.uFogDensity.value;
-      const prevMinL = o.paint.uniforms.uMinLight.value;
-      const prevGain = o.paint.uniforms.uGain.value;
-      const prevTarget = gl.getRenderTarget();
-      const prevClearAlpha = gl.getClearAlpha();
-
-      U.uLight.value = whiteTex;
-      U.uShadowOn.value = 0;
-      U.uAmbient.value.set(0.65, 0.70, 0.76);
-      U.uFogDensity.value = 0;
-      o.paint.uniforms.uMinLight.value = 0.62;
-      o.paint.uniforms.uGain.value = 1.15;
-      if (o.xray) o.xray.visible = false;
-
-      // Show default sidearm, hide other weapons
-      for (const gun of ['hornet', 'kestrel', 'breaker', 'lance']) {
-        if (o.bone[gun]) o.bone[gun].scale.setScalar(gun === 'hornet' ? 1 : 0);
-      }
-
-      const pixels = new Uint8Array(S * S * 4);
-      const rawCanvas = document.createElement('canvas');
-      rawCanvas.width = S;
-      rawCanvas.height = S;
-      const rawCtx = rawCanvas.getContext('2d');
-      const imgData = rawCtx.createImageData(S, S);
-
-      const outCanvas = document.createElement('canvas');
-      outCanvas.width = S;
-      outCanvas.height = S;
-      const outCtx = outCanvas.getContext('2d');
-
-      const savedActive = state.activeSkin;
-
-      for (const sk of SKINS) {
-        // Position & 3/4 hero angle so anime face, hair, suit & back gear are all clearly visible!
-        o.reset();
-        o.group.position.set(0, 0, 0);
-        o.group.scale.setScalar(1);
-        o.group.rotation.set(0, sk.id === 'rin_classic' ? 0.32 : 0.46, 0);
-        o.paint.uniforms.uFlash.value = 0;
-        o.paint.uniforms.uDead.value = 0;
-        o.paint.uniforms.uSkinActive.value = sk.active ?? 0;
-        o.paint.uniforms.uSkinHair.value.set(sk.hair[0], sk.hair[1], sk.hair[2]);
-        o.paint.uniforms.uSkinSuit.value.set(sk.suit[0], sk.suit[1], sk.suit[2]);
-        o.paint.uniforms.uSkinAccent.value.set(sk.accent[0], sk.accent[1], sk.accent[2]);
-        o.paint.uniforms.uSkinRim.value.set(sk.rim[0], sk.rim[1], sk.rim[2]);
-
-        // Attach that skin's real 3D gear!
-        state.activeSkin = sk.id;
-        syncRinGear(o, three);
-        o.group.updateMatrixWorld(true);
-
-        gl.setRenderTarget(rt);
-        gl.setClearColor(0x000000, 0);
-        gl.clear();
-        gl.render(scene, cam);
-        gl.readRenderTargetPixels(rt, 0, 0, S, S, pixels);
-
-        // Flip Y from WebGL bottom-up to Canvas top-down
-        const dst = imgData.data;
-        for (let y = 0; y < S; y++) {
-          const srcRow = (S - 1 - y) * S * 4;
-          const dstRow = y * S * 4;
-          dst.set(pixels.subarray(srcRow, srcRow + S * 4), dstRow);
-        }
-        rawCtx.putImageData(imgData, 0, 0);
-
-        // Composite onto sleek cyberpunk studio backdrop matching the skin's accent glow
-        const glow = sk.portraitGlow || '#ff8c3a';
-        outCtx.clearRect(0, 0, S, S);
-        const bg = outCtx.createRadialGradient(S * 0.5, S * 0.45, 10, S * 0.5, S * 0.5, S * 0.68);
-        bg.addColorStop(0, glow + '38');
-        bg.addColorStop(0.65, '#071114');
-        bg.addColorStop(1, '#03080a');
-        outCtx.fillStyle = bg;
-        outCtx.fillRect(0, 0, S, S);
-
-        // Subtle studio floor ring
-        outCtx.strokeStyle = glow + '66';
-        outCtx.lineWidth = 2;
-        outCtx.beginPath();
-        outCtx.ellipse(S * 0.5, S * 0.87, S * 0.34, S * 0.07, 0, 0, Math.PI * 2);
-        outCtx.stroke();
-
-        outCtx.drawImage(rawCanvas, 0, 0);
-
-        // Crisp neon border
-        outCtx.strokeStyle = glow + 'aa';
-        outCtx.lineWidth = 3;
-        outCtx.strokeRect(1.5, 1.5, S - 3, S - 3);
-
-        SKIN_3D_PREVIEWS[sk.id] = outCanvas.toDataURL('image/png');
-      }
-
-      // Restore active skin & Rin rig state cleanly
-      state.activeSkin = savedActive;
-      syncRinGear(o, three);
-      o.paint.uniforms.uMinLight.value = prevMinL;
-      o.paint.uniforms.uGain.value = prevGain;
-      U.uLight.value = prevLight;
-      U.uShadowOn.value = prevShadowOn;
-      U.uAmbient.value.copy(prevAmb);
-      U.uFogDensity.value = prevFog;
-      if (prevParent) prevParent.add(o.group);
-      cast.end();
-      gl.setRenderTarget(prevTarget);
-      gl.setClearAlpha(prevClearAlpha);
-      whiteTex.dispose();
-      rt.dispose();
-
-      // Refresh Shop or Inventory if currently open
-      if (document.querySelector('#shop.on')) renderShop();
-      if (document.querySelector('#inventory.on')) renderInventory();
-    } catch (err) {
-      console.error('[shop] 3D skin preview error:', err);
-    }
-  }
+  // Keep hook compatible on boot (Nano Banana 3 artworks in ./assets/skins/*.webp load instantly)
+  function generateSkinPreviews() {}
 
   // Active combat powers equippable into Q, E, and F slots (with damage, cooldown & effect stats)
   const ITEMS = [
@@ -352,41 +209,44 @@
     {
       id: 'rin_classic',
       cost: 0,
+      art: './assets/skins/rin_classic.webp',
       namePt: 'RIN CLÁSSICA',
       nameEn: 'CLASSIC RIN',
-      descPt: 'Operativa original com cabelo prateado e jaqueta tática da divisão.',
-      descEn: 'Original operative with silver hair and division tactical jacket.',
+      descPt: 'Operativa original com cabelo prateado, faixa laranja e jaqueta tática da divisão.',
+      descEn: 'Original operative with silver hair, orange armband and division tactical jacket.',
       active: 0,
       hair: [0.78, 0.78, 0.84],
       suit: [1, 1, 1],
       accent: [0.95, 0.48, 0.05],
       rim: [0, 0, 0],
-      portraitGlow: ''
+      portraitGlow: '#86ffbe'
     },
     {
       id: 'rin_ninja',
       cost: 300,
+      art: './assets/skins/rin_ninja.webp',
       namePt: 'NINJA SOMBRIA',
       nameEn: 'SHADOW NINJA',
-      descPt: 'Cabelo preto, traje shinobi furtivo, faixa esmeralda e katanas cruzadas 3D.',
-      descEn: 'Jet-black hair, stealth shinobi suit, emerald scarf and 3D crossed katanas.',
+      descPt: 'Traje shinobi carbono, máscara furtiva, faixa esmeralda e katanas cruzadas 3D.',
+      descEn: 'Carbon shinobi armor, stealth half-mask, emerald scarf and 3D crossed katanas.',
       active: 1,
-      hair: [0.09, 0.11, 0.13],
-      suit: [0.11, 0.15, 0.14],
+      hair: [0.08, 0.10, 0.12],
+      suit: [0.09, 0.13, 0.12],
       accent: [0.22, 1.0, 0.65],
-      rim: [0.14, 0.96, 0.54],
+      rim: [0.16, 0.95, 0.56],
       portraitGlow: '#4dffb0'
     },
     {
       id: 'rin_crimson',
       cost: 350,
+      art: './assets/skins/rin_crimson.webp',
       namePt: 'VALQUÍRIA CARMESIM',
       nameEn: 'CRIMSON VALKYRIE',
-      descPt: 'Cabelo rubro, armadura carmesim escura e asas energéticas rubi 3D.',
-      descEn: 'Crimson hair, dark scarlet armor and 3D ruby energy wings.',
+      descPt: 'Cabelo rubro, visor tático, armadura escarlate com núcleo e asas mecânicas 3D.',
+      descEn: 'Crimson hair, tactical visor, scarlet chest-core armor and 3D mechanical wings.',
       active: 1,
-      hair: [0.92, 0.18, 0.25],
-      suit: [0.48, 0.10, 0.14],
+      hair: [0.94, 0.18, 0.26],
+      suit: [0.46, 0.09, 0.13],
       accent: [1.0, 0.35, 0.46],
       rim: [1.0, 0.22, 0.34],
       portraitGlow: '#ff4566'
@@ -394,41 +254,44 @@
     {
       id: 'rin_cyber',
       cost: 400,
+      art: './assets/skins/rin_cyber.webp',
       namePt: 'ESPECTRO CIBERNÉTICO',
       nameEn: 'CYBER PHANTOM',
-      descPt: 'Cabelo violeta neon, traje índigo cibernético e halo holográfico 3D.',
-      descEn: 'Neon violet hair, cyber indigo suit and floating 3D holographic halo.',
+      descPt: 'Cabelo violeta neon, visor magenta, traje índigo com reator dorsal e halo 3D.',
+      descEn: 'Neon violet hair, magenta visor, indigo spine-reactor suit and 3D holographic halo.',
       active: 1,
       hair: [0.68, 0.34, 1.0],
-      suit: [0.18, 0.12, 0.42],
-      accent: [0.82, 0.55, 1.0],
-      rim: [0.68, 0.28, 1.0],
+      suit: [0.15, 0.11, 0.38],
+      accent: [0.85, 0.55, 1.0],
+      rim: [0.70, 0.30, 1.0],
       portraitGlow: '#c084ff'
     },
     {
       id: 'rin_frost',
       cost: 450,
+      art: './assets/skins/rin_frost.webp',
       namePt: 'ZERO ABSOLUTO',
       nameEn: 'SUBZERO UNIT',
-      descPt: 'Cabelo azul-gelo, uniforme criogênico e cristais árticos 3D nas costas.',
-      descEn: 'Ice-blue hair, cryogenic uniform and 3D arctic crystal fins on back.',
+      descPt: 'Cabelo azul-gelo, casaco ártico branco-ciano com ombreiras e cristais de gelo 3D.',
+      descEn: 'Ice-blue hair, arctic white-cyan coat with shoulder cores and 3D ice crystal spires.',
       active: 1,
       hair: [0.58, 0.90, 1.0],
-      suit: [0.16, 0.36, 0.56],
-      accent: [0.42, 0.95, 1.0],
+      suit: [0.52, 0.72, 0.86],
+      accent: [0.35, 0.96, 1.0],
       rim: [0.24, 0.90, 1.0],
       portraitGlow: '#66e3ff'
     },
     {
       id: 'rin_gold',
       cost: 500,
+      art: './assets/skins/rin_gold.webp',
       namePt: 'SAMURAI DOURADO',
       nameEn: 'GOLD SAMURAI',
-      descPt: 'Cabelo negro, armadura imperial dourada, crista Kabuto e katana solar 3D.',
-      descEn: 'Obsidian hair, imperial gold armor, 3D Kabuto crescent crest and solar katana.',
+      descPt: 'Cabelo negro, armadura negra e ouro com ombreiras sode, crista Kabuto e katana solar.',
+      descEn: 'Black hair, obsidian & gold sode armor, 3D Kabuto crest and blazing solar katana.',
       active: 1,
-      hair: [0.10, 0.09, 0.08],
-      suit: [0.65, 0.46, 0.12],
+      hair: [0.09, 0.08, 0.08],
+      suit: [0.62, 0.45, 0.12],
       accent: [1.0, 0.86, 0.28],
       rim: [1.0, 0.78, 0.16],
       portraitGlow: '#ffd24d'
@@ -511,7 +374,7 @@
     }
   }
 
-  // Attach distinct 3D accessories directly to Rin's skeleton bones (head & chest)
+  // Attach sculpted 3D accessories directly to Rin's skeleton bones (head, chest, arms)
   function syncRinGear(o, three, overrideSkinId) {
     if (!o || !o.bone || !three) return;
     const skId = overrideSkinId || state.activeSkin || 'rin_classic';
@@ -531,72 +394,145 @@
     o._hcGear = [];
     if (skId === 'rin_classic') return;
 
-    const { Group, Mesh, Box, Mat } = three;
+    const { Group, Mesh, Box, Mat, Geo, Attr, Ico } = three;
     const head = o.bone.head;
     const chest = o.bone.chest;
-    const addBox = (parent, w, h, d, color, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const armL = o.bone.upperarm_L;
+    const armR = o.bone.upperarm_R;
+
+    const addPart = (parent, geo, color, x, y, z, rx = 0, ry = 0, rz = 0, glowRgb = null, opacity = 1) => {
       if (!parent) return;
-      const m = new Mesh(new Box(w, h, d), new Mat({ color }));
+      const mat = new Mat({
+        color,
+        transparent: opacity < 1 || !!glowRgb,
+        opacity,
+        blending: glowRgb ? 2 : 1,
+        depthWrite: !glowRgb && opacity >= 0.99,
+        side: 2
+      });
+      if (glowRgb) mat.color.setRGB(glowRgb[0], glowRgb[1], glowRgb[2]);
+      const m = new Mesh(geo, mat);
       m.position.set(x, y, z);
       m.rotation.set(rx, ry, rz);
-      m.renderOrder = 2;
+      m.renderOrder = glowRgb ? 3 : 2;
       parent.add(m);
+      return m;
+    };
+
+    const addBox = (parent, w, h, d, color, x, y, z, rx = 0, ry = 0, rz = 0, glowRgb = null, opacity = 1) =>
+      addPart(parent, new Box(w, h, d), color, x, y, z, rx, ry, rz, glowRgb, opacity);
+
+    // Sculpted 6-sided tapered crystal/spike pointing +Y
+    const makeCrystal = (r, h) => {
+      if (!Geo || !Attr) return new Box(r * 1.4, h, r * 1.4);
+      const pos = [];
+      for (let i = 0; i < 6; i++) {
+        const a0 = (i / 6) * Math.PI * 2, a1 = ((i + 1) / 6) * Math.PI * 2;
+        pos.push(Math.cos(a0) * r, 0, Math.sin(a0) * r, Math.cos(a1) * r, 0, Math.sin(a1) * r, 0, h, 0);
+      }
+      const g = new Geo();
+      g.setAttribute('position', new Attr(pos, 3));
+      g.computeVertexNormals();
+      return g;
+    };
+
+    // Sculpted tapered katana blade / wing feather along +Y
+    const makeTaperedBlade = (bw, tw, h, d) => {
+      if (!Geo || !Attr) return new Box(bw, h, d);
+      const x0 = bw * 0.5, x1 = tw * 0.5, z0 = d * 0.5, y0 = -h * 0.5, y1 = h * 0.5;
+      const pos = [
+        -x0, y0, z0, x0, y0, z0, x1, y1, 0,
+        -x0, y0, z0, x1, y1, 0, -x1, y1, 0,
+        -x0, y0, -z0, x1, y1, 0, x0, y0, -z0,
+        -x0, y0, -z0, -x1, y1, 0, x1, y1, 0
+      ];
+      const g = new Geo();
+      g.setAttribute('position', new Attr(pos, 3));
+      g.computeVertexNormals();
+      return g;
     };
 
     const headG = new Group();
     const chestG = new Group();
+    const armLG = new Group();
+    const armRG = new Group();
 
     if (skId === 'rin_ninja') {
-      // Sleek crossed ninja katanas cleanly behind back + flowing emerald scarf ribbons (ZERO head clipping!)
-      addBox(chestG, 0.032, 0.98, 0.024, 0x0b1210, 0, 0.24, -0.15, 0, 0, 0.56);
-      addBox(chestG, 0.014, 0.96, 0.014, 0x55ffb8, 0, 0.24, -0.168, 0, 0, 0.56);
-      addBox(chestG, 0.09, 0.022, 0.055, 0x4dffb0, -0.21, 0.58, -0.15, 0, 0, 0.56); // guard L
-      addBox(chestG, 0.032, 0.98, 0.024, 0x0b1210, 0, 0.24, -0.15, 0, 0, -0.56);
-      addBox(chestG, 0.014, 0.96, 0.014, 0x55ffb8, 0, 0.24, -0.168, 0, 0, -0.56);
-      addBox(chestG, 0.09, 0.022, 0.055, 0x4dffb0, 0.21, 0.58, -0.15, 0, 0, -0.56); // guard R
-      // Two slim trailing emerald scarf tails behind collar
-      addBox(chestG, 0.045, 0.016, 0.36, 0x1fd184, 0.05, 0.34, -0.24, -0.45, 0.18, 0);
-      addBox(chestG, 0.035, 0.014, 0.30, 0x6effbe, -0.04, 0.32, -0.22, -0.55, -0.18, 0);
-    } else if (skId === 'rin_crimson') {
-      // Sleek swept-back twin crimson energy wings behind torso (ZERO head clipping!)
-      addBox(chestG, 0.54, 0.09, 0.02, 0xc9183a, -0.34, 0.34, -0.17, 0, 0.38, 0.36);
-      addBox(chestG, 0.42, 0.06, 0.018, 0xff5c7a, -0.29, 0.20, -0.17, 0, 0.38, 0.20);
-      addBox(chestG, 0.28, 0.045, 0.016, 0xff94a8, -0.22, 0.09, -0.17, 0, 0.38, 0.06);
-      addBox(chestG, 0.54, 0.09, 0.02, 0xc9183a, 0.34, 0.34, -0.17, 0, -0.38, -0.36);
-      addBox(chestG, 0.42, 0.06, 0.018, 0xff5c7a, 0.29, 0.20, -0.17, 0, -0.38, -0.20);
-      addBox(chestG, 0.28, 0.045, 0.016, 0xff94a8, 0.22, 0.09, -0.17, 0, -0.38, -0.06);
-    } else if (skId === 'rin_cyber') {
-      // Sleek 8-segment glowing neon violet halo floating cleanly ABOVE head + slim back core
-      const r = 0.24, y = 0.44;
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2;
-        addBox(headG, 0.18, 0.032, 0.032, 0xd8a8ff, Math.sin(ang) * r, y, Math.cos(ang) * r, 0, ang, 0);
+      // Sculpted carbon stealth half-mask + glowing mint headband & tapered back ribbons
+      addBox(headG, 0.21, 0.085, 0.12, 0x0b1210, 0, 0.055, 0.115);
+      addBox(headG, 0.14, 0.018, 0.02, 0x55ffb8, 0, 0.06, 0.178, 0, 0, 0, [0.4, 2.1, 1.3]);
+      addBox(headG, 0.27, 0.042, 0.27, 0x164a38, 0, 0.24, 0.01);
+      // Crossed sculpted katanas with dark scabbards, glowing emerald edge & diamond tsuba guards
+      for (const sgn of [-1, 1]) {
+        const ang = sgn * 0.55;
+        addPart(chestG, makeTaperedBlade(0.036, 0.014, 1.06, 0.026), 0x0b1210, 0, 0.25, -0.155, 0, 0, ang);
+        addPart(chestG, makeTaperedBlade(0.016, 0.006, 1.04, 0.016), 0x55ffb8, 0, 0.25, -0.172, 0, 0, ang, [0.35, 2.2, 1.3]);
+        addBox(chestG, 0.10, 0.024, 0.055, 0x4dffb0, -sgn * 0.22, 0.59, -0.155, 0, 0, ang, [0.3, 1.8, 1.1]);
       }
-      addBox(chestG, 0.16, 0.24, 0.07, 0x260f47, 0, 0.22, -0.15);
-      addBox(chestG, 0.08, 0.16, 0.02, 0xe2b8ff, 0, 0.22, -0.19);
+      // Sculpted flowing emerald scarf collar + dual trailing ribbons
+      addBox(chestG, 0.27, 0.065, 0.25, 0x114534, 0, 0.36, 0.0);
+      addPart(chestG, makeTaperedBlade(0.075, 0.022, 0.44, 0.014), 0x1fd184, 0.06, 0.26, -0.25, -1.05, 0.2, 0);
+      addPart(chestG, makeTaperedBlade(0.055, 0.016, 0.38, 0.012), 0x6effbe, -0.05, 0.22, -0.23, -1.12, -0.22, 0, [0.25, 1.5, 0.95]);
+      // Glowing shinobi forearm bands
+      addBox(armLG, 0.11, 0.03, 0.11, 0x4dffb0, 0, -0.18, 0, 0, 0, 0, [0.3, 1.9, 1.2]);
+      addBox(armRG, 0.11, 0.03, 0.11, 0x4dffb0, 0, -0.18, 0, 0, 0, 0, [0.3, 1.9, 1.2]);
+    } else if (skId === 'rin_crimson') {
+      // Ruby tactical visor over right eye + glowing crimson chest reactor core
+      addBox(headG, 0.13, 0.055, 0.03, 0xff3b5c, -0.05, 0.15, 0.16, 0, 0.15, -0.1, [2.2, 0.35, 0.55], 0.84);
+      addPart(chestG, Ico ? new Ico(0.055, 1) : new Box(0.09, 0.09, 0.05), 0xff4566, 0, 0.25, 0.145, 0, 0, 0, [2.5, 0.45, 0.6]);
+      // Swept-back sculpted multi-blade crimson mechanical wings
+      for (const sgn of [-1, 1]) {
+        addBox(chestG, 0.09, 0.24, 0.07, 0x1b090e, sgn * 0.11, 0.29, -0.15, 0, 0, -sgn * 0.2);
+        addPart(chestG, makeTaperedBlade(0.11, 0.025, 0.66, 0.022), 0xff3b5c, sgn * 0.36, 0.42, -0.19, 0.25, sgn * 0.36, -sgn * 1.12, [2.2, 0.35, 0.55]);
+        addPart(chestG, makeTaperedBlade(0.085, 0.02, 0.52, 0.018), 0xff6b85, sgn * 0.31, 0.27, -0.18, 0.2, sgn * 0.36, -sgn * 1.32, [2.4, 0.6, 0.75]);
+        addPart(chestG, makeTaperedBlade(0.065, 0.016, 0.38, 0.015), 0xff9eb0, sgn * 0.24, 0.14, -0.17, 0.15, sgn * 0.36, -sgn * 1.48, [2.4, 0.9, 1.0]);
+      }
+    } else if (skId === 'rin_cyber') {
+      // Smooth 16-segment neon violet holographic Halo + glowing magenta cyber-visor + spine reactor
+      const r = 0.26, y = 0.46;
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2;
+        addBox(headG, 0.105, 0.024, 0.024, 0xd8a8ff, Math.sin(ang) * r, y, Math.cos(ang) * r, 0, ang, 0, [1.5, 0.65, 2.5]);
+      }
+      addBox(headG, 0.24, 0.062, 0.032, 0xe89eff, 0, 0.155, 0.155, 0, 0, 0, [2.0, 0.75, 2.6], 0.85);
+      addBox(chestG, 0.14, 0.28, 0.07, 0x16092b, 0, 0.22, -0.15);
+      for (let i = 0; i < 4; i++) {
+        addBox(chestG, 0.055, 0.04, 0.03, 0xd8a8ff, 0, 0.12 + i * 0.07, -0.195, 0, 0, 0, [1.6, 0.7, 2.6]);
+      }
     } else if (skId === 'rin_frost') {
-      // Sleek crystalline cryo shards fanning behind back
-      addBox(chestG, 0.055, 0.42, 0.055, 0x5ce1ff, -0.16, 0.34, -0.17, -0.25, 0, 0.42);
-      addBox(chestG, 0.055, 0.42, 0.055, 0x5ce1ff, 0.16, 0.34, -0.17, -0.25, 0, -0.42);
-      addBox(chestG, 0.06, 0.50, 0.06, 0xc7f7ff, 0, 0.38, -0.19, -0.32, 0, 0);
+      // Sharp 6-sided faceted glowing Cryo Crystal Spires + icy shoulder cores
+      addPart(chestG, makeCrystal(0.052, 0.56), 0x8ef2ff, -0.17, 0.27, -0.15, -0.28, 0, 0.48, [0.55, 1.85, 2.5]);
+      addPart(chestG, makeCrystal(0.052, 0.56), 0x8ef2ff, 0.17, 0.27, -0.15, -0.28, 0, -0.48, [0.55, 1.85, 2.5]);
+      addPart(chestG, makeCrystal(0.06, 0.68), 0xd8fbff, 0, 0.29, -0.17, -0.35, 0, 0, [0.95, 2.2, 2.6]);
+      addPart(chestG, makeCrystal(0.038, 0.42), 0x5ce1ff, -0.26, 0.22, -0.13, -0.18, 0, 0.78, [0.45, 1.65, 2.4]);
+      addPart(chestG, makeCrystal(0.038, 0.42), 0x5ce1ff, 0.26, 0.22, -0.13, -0.18, 0, -0.78, [0.45, 1.65, 2.4]);
+      // Shoulder cryo armor cores
+      addBox(armLG, 0.15, 0.12, 0.15, 0xdcf7ff, 0.02, 0.04, 0);
+      addBox(armRG, 0.15, 0.12, 0.15, 0xdcf7ff, -0.02, 0.04, 0);
+      addBox(armLG, 0.06, 0.06, 0.16, 0x5ce1ff, 0.02, 0.04, 0, 0, 0, 0, [0.5, 2.0, 2.6]);
+      addBox(armRG, 0.06, 0.06, 0.16, 0x5ce1ff, -0.02, 0.04, 0, 0, 0, 0, [0.5, 2.0, 2.6]);
     } else if (skId === 'rin_gold') {
-      // Sleek golden Samurai Kabuto crescent horns cleanly above brow + single solar katana on back
-      addBox(headG, 0.032, 0.32, 0.022, 0xffd24d, -0.10, 0.38, 0.15, -0.18, 0, 0.58);
-      addBox(headG, 0.032, 0.32, 0.022, 0xffd24d, 0.10, 0.38, 0.15, -0.18, 0, -0.58);
-      addBox(headG, 0.08, 0.055, 0.026, 0xfff0a6, 0, 0.29, 0.165);
-      addBox(chestG, 0.036, 1.05, 0.028, 0x3b2a08, 0, 0.24, -0.16, 0, 0, 0.52);
-      addBox(chestG, 0.016, 1.02, 0.016, 0xffd24d, 0, 0.24, -0.178, 0, 0, 0.52);
-      addBox(chestG, 0.10, 0.026, 0.06, 0xffe485, -0.21, 0.62, -0.16, 0, 0, 0.52);
+      // Sculpted Golden Kabuto Crescent Horns + Samurai sode shoulder plates + Solar Katana
+      addPart(headG, makeTaperedBlade(0.042, 0.01, 0.34, 0.02), 0xffd24d, -0.10, 0.39, 0.14, -0.16, 0, 0.56, [2.4, 1.85, 0.45]);
+      addPart(headG, makeTaperedBlade(0.042, 0.01, 0.34, 0.02), 0xffd24d, 0.10, 0.39, 0.14, -0.16, 0, -0.56, [2.4, 1.85, 0.45]);
+      addBox(headG, 0.10, 0.052, 0.028, 0xfff0a6, 0, 0.28, 0.16, 0, 0, 0, [2.5, 2.1, 0.65]);
+      // Layered Samurai sode shoulder pauldrons
+      for (const sgn of [-1, 1]) {
+        const grp = sgn < 0 ? armRG : armLG;
+        addBox(grp, 0.16, 0.055, 0.16, 0x1e1810, -sgn * 0.02, 0.06, 0);
+        addBox(grp, 0.17, 0.024, 0.17, 0xffd24d, -sgn * 0.02, 0.02, 0, 0, 0, 0, [2.0, 1.5, 0.35]);
+        addBox(grp, 0.16, 0.045, 0.16, 0x1e1810, -sgn * 0.02, -0.03, 0);
+      }
+      // Long blazing Solar-Gold Katana across back
+      addPart(chestG, makeTaperedBlade(0.042, 0.016, 1.15, 0.028), 0x2b1e06, 0, 0.25, -0.16, 0, 0, 0.52);
+      addPart(chestG, makeTaperedBlade(0.022, 0.008, 1.12, 0.016), 0xffd24d, 0, 0.25, -0.18, 0, 0, 0.52, [2.5, 1.9, 0.4]);
+      addBox(chestG, 0.11, 0.026, 0.06, 0xffe485, -0.22, 0.64, -0.16, 0, 0, 0.52, [2.4, 2.0, 0.55]);
     }
 
-    if (head && headG.children.length) {
-      head.add(headG);
-      o._hcGear.push(headG);
-    }
-    if (chest && chestG.children.length) {
-      chest.add(chestG);
-      o._hcGear.push(chestG);
-    }
+    if (head && headG.children.length) { head.add(headG); o._hcGear.push(headG); }
+    if (chest && chestG.children.length) { chest.add(chestG); o._hcGear.push(chestG); }
+    if (armL && armLG.children.length) { armL.add(armLG); o._hcGear.push(armLG); }
+    if (armR && armRG.children.length) { armR.add(armRG); o._hcGear.push(armRG); }
   }
 
   // Thematic weathered VIBEJAM banner placed on the north wall of the starting room (Floor B1)
@@ -1256,7 +1192,10 @@
     },
     getActiveSkin,
     getSkinById: (id) => SKINS.find((s) => s.id === id) || SKINS[0],
-    getSkinPreview: (id) => SKIN_3D_PREVIEWS[id] || SKIN_ICONS[id] || SKIN_ICONS.rin_classic,
+    getSkinPreview: (id) => {
+      const sk = SKINS.find((s) => s.id === id);
+      return sk?.art || SKIN_3D_PREVIEWS[id] || SKIN_ICONS[id] || SKIN_ICONS.rin_classic;
+    },
     applyPortraitSkin,
     syncRinGear,
     generateSkinPreviews,

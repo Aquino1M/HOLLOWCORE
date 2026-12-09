@@ -1870,7 +1870,7 @@
         const pl = players[i];
         if (pl) {
           const prev = shop?.getSkinPreview?.(pl.skin) || '';
-          const imgHtml = prev.startsWith('data:') ? `<img class="skin3d-img" src="${prev}" alt="">` : prev;
+          const imgHtml = prev.startsWith('<') ? prev : `<img class="skin3d-img" src="${prev}" alt="" draggable="false">`;
           const skObj = shop?.getSkinById?.(pl.skin);
           const skName = skObj ? (pt ? skObj.namePt : skObj.nameEn) : pl.skin;
           const rtc = rtcPeers.get(pl.id);

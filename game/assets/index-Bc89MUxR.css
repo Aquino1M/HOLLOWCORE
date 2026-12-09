@@ -87,9 +87,9 @@
 .hud .skill.empty-slot .ico{opacity:.32;border-style:dashed}
 .hud .skill.empty-slot .nm{opacity:.35}
 
-/* Real 3D Rin Skin Preview Card Image */
-.ico-wrap.skin-wrap{width:82px;height:82px}
-.skin3d-img{width:100%;height:100%;object-fit:cover;display:block;border-radius:4px;transition:transform .22s ease,filter .22s ease;filter:drop-shadow(0 6px 12px rgba(0,0,0,.7))}
+/* Nano Banana 3 Rin Skin Portrait Cards */
+.ico-wrap.skin-wrap{width:96px;height:96px;border-radius:6px;overflow:hidden}
+.skin3d-img{width:100%;height:100%;object-fit:cover;object-position:top center;display:block;border-radius:6px;transition:transform .22s ease,filter .22s ease;filter:drop-shadow(0 6px 12px rgba(0,0,0,.7))}
 .shop-card:hover .skin3d-img,.inv-skin:hover .skin3d-img{transform:scale(1.07)}
 
 /* Clean opaque studio backdrop for Shop & Inventory screens (prevents frozen game canvas bleed-through) */
