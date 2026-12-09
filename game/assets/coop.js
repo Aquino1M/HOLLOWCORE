@@ -28,7 +28,7 @@
   function loadRoutePref() {
     try {
       const r = localStorage.getItem(ROUTE_KEY);
-      if (['auto', 'p2p', 'supabase', 'lan'].includes(r)) return r;
+      if (['auto', 'p2p', 'supabase'].includes(r)) return r;
     } catch {}
     return 'auto';
   }
@@ -158,17 +158,17 @@
     }
 
     if (routePref === 'supabase') {
-      return { route: 'supabase', label: 'SP-CLOUD', ping: sbPingMs };
+      return { route: 'supabase', label: 'SÃO PAULO', ping: sbPingMs };
     }
 
     if (p2pReady > 0 && p2pReady >= peerCount) {
       if (routePref === 'p2p' || sbPingMs === null || p2pMaxPing === null || p2pMaxPing <= sbPingMs + 6) {
-        return { route: 'p2p', label: 'P2P DIRECT', ping: p2pMaxPing ?? 8 };
+        return { route: 'p2p', label: 'SÃO PAULO · P2P', ping: p2pMaxPing ?? 8 };
       }
     }
 
     if (sbConnected) {
-      return { route: 'supabase', label: 'SP-CLOUD', ping: sbPingMs };
+      return { route: 'supabase', label: 'SÃO PAULO', ping: sbPingMs };
     }
     if (lanConnected) {
       return { route: 'lan', label: 'LAN', ping: lanPingMs ?? 1 };
@@ -1052,12 +1052,16 @@
 
   function updateNetHud() {
     const badge = getBestRouteInfo();
-    // Update Lobby ping badge if open
+    // Update Lobby ping badge & São Paulo route button if open
     const lobbyNet = document.querySelector('#coop.on .coop-ping-pill');
     if (lobbyNet) {
       const pTxt = badge.ping !== null ? `${badge.ping} ms` : '—';
       lobbyNet.textContent = `${badge.label} · ${pTxt}`;
       lobbyNet.className = 'coop-ping-pill ' + (badge.ping === null ? '' : badge.ping < 45 ? 'good' : badge.ping < 100 ? 'mid' : 'bad');
+    }
+    const routeBtn = document.querySelector('#coop.on .coop-r-btn[data-route]');
+    if (routeBtn) {
+      routeBtn.textContent = `● SÃO PAULO (SA-EAST-1) · ${sbPingMs !== null ? sbPingMs + ' ms' : '...'}`;
     }
     // Update in-game HUD ping pill during Co-op match
     if (!inCoopMatch) {
@@ -1726,7 +1730,7 @@
             <div class="coop-room-info">
               <span class="coop-code-tag">${rm.code}</span>
               <span class="coop-host">HOST: <b>${rm.hostName}</b></span>
-              <span class="coop-state">${rm.via === 'lan' ? 'LAN' : 'SP-CLOUD'} · ${rm.started ? (pt ? `EM MISSÃO (B${rm.floor})` : `IN MISSION (B${rm.floor})`) : (pt ? 'AGUARDANDO' : 'WAITING')}</span>
+              <span class="coop-state">${rm.via === 'lan' ? 'LAN' : 'SÃO PAULO'} · ${rm.started ? (pt ? `EM MISSÃO (B${rm.floor})` : `IN MISSION (B${rm.floor})`) : (pt ? 'AGUARDANDO' : 'WAITING')}</span>
             </div>
             <div class="coop-room-right">
               <span class="coop-cnt">${rm.count}/${rm.max}</span>
@@ -1769,21 +1773,21 @@
 
     const badge = getBestRouteInfo();
     const statusBadge = sbConnected
-      ? `<span class="coop-status on">● ${pt ? 'NUVEM SÃO PAULO (SA-EAST-1) ONLINE' : 'SÃO PAULO CLOUD ONLINE'}</span>`
+      ? `<span class="coop-status on">● ${pt ? 'SERVIDOR SÃO PAULO (SA-EAST-1) ONLINE' : 'SÃO PAULO SERVER (SA-EAST-1) ONLINE'}</span>`
       : lanConnected
-        ? `<span class="coop-status on">● ${pt ? 'SERVIDOR LAN ONLINE' : 'LAN SERVER ONLINE'}</span>`
-        : `<span class="coop-status off">○ ${pt ? 'CONECTANDO...' : 'CONNECTING...'}</span>`;
+        ? `<span class="coop-status on">● ${pt ? 'SERVIDOR SÃO PAULO / LAN ONLINE' : 'SÃO PAULO / LAN SERVER ONLINE'}</span>`
+        : `<span class="coop-status off">○ ${pt ? 'CONECTANDO AO SERVIDOR SÃO PAULO...' : 'CONNECTING TO SÃO PAULO SERVER...'}</span>`;
 
     const pingClass = badge.ping === null ? '' : badge.ping < 45 ? 'good' : badge.ping < 100 ? 'mid' : 'bad';
     const pingPill = `<span class="coop-ping-pill ${pingClass}">${badge.label} · ${badge.ping !== null ? badge.ping + ' ms' : '—'}</span>`;
 
     const routesHtml = `
       <div class="coop-route-bar">
-        <span class="coop-r-lbl">${pt ? 'ROTA DE PING:' : 'PING ROUTE:'}</span>
-        <button type="button" class="coop-r-btn ${routePref === 'auto' ? 'on' : ''}" data-route="auto">${pt ? 'AUTO (MENOR PING)' : 'AUTO (LOWEST PING)'}</button>
-        <button type="button" class="coop-r-btn ${routePref === 'p2p' ? 'on' : ''}" data-route="p2p">P2P (${pt ? 'DIRETO' : 'DIRECT'})</button>
-        <button type="button" class="coop-r-btn ${routePref === 'supabase' ? 'on' : ''}" data-route="supabase">SUPABASE SP (${sbPingMs !== null ? sbPingMs + 'ms' : '...'})</button>
-        <button type="button" class="coop-r-btn ${routePref === 'lan' ? 'on' : ''}" data-route="lan">LAN (${lanConnected ? (lanPingMs ?? 1) + 'ms' : 'OFF'})</button>
+        <div class="coop-route-left">
+          <span class="coop-r-lbl">${pt ? 'ROTA DE PING:' : 'PING ROUTE:'}</span>
+          <button type="button" class="coop-r-btn on" data-route="auto">● SÃO PAULO (SA-EAST-1) · ${sbPingMs !== null ? sbPingMs + ' ms' : '...'}</button>
+        </div>
+        <span class="coop-r-sub">${pt ? 'SERVIDOR DEDICADO BRASIL' : 'BRAZIL DEDICATED ROUTE'}</span>
       </div>
     `;
 
@@ -1794,17 +1798,20 @@
         <div class="coop-top">${statusBadge}${pingPill}</div>
         ${routesHtml}
         ${errHtml}
-        <div class="coop-nick-row">
-          <label>${pt ? 'SEU NICKNAME' : 'YOUR NICKNAME'}</label>
-          <input type="text" class="coop-input" id="coop-nick-in" maxlength="16" value="${nickname}" placeholder="NICKNAME">
-          <button type="button" class="shop-btn eq" id="coop-create-btn">${pt ? '+ CRIAR SALA (4 JOGADORES)' : '+ CREATE ROOM (4 PLAYERS)'}</button>
+        <div class="coop-actions-card">
+          <div class="coop-nick-row">
+            <label for="coop-nick-in">${pt ? 'SEU NICKNAME' : 'YOUR NICKNAME'}</label>
+            <input type="text" class="coop-input" id="coop-nick-in" maxlength="16" value="${nickname}" placeholder="NICKNAME">
+            <button type="button" class="shop-btn eq" id="coop-create-btn">${pt ? '+ CRIAR SALA (4 JOGADORES)' : '+ CREATE ROOM (4 PLAYERS)'}</button>
+          </div>
+          <div class="coop-join-row">
+            <label for="coop-code-in">${pt ? 'CÓDIGO DA SALA' : 'ROOM CODE'}</label>
+            <input type="text" class="coop-input code" id="coop-code-in" maxlength="4" placeholder="${pt ? 'EX: AQ42' : 'E.G. AQ42'}">
+            <button type="button" class="shop-btn" id="coop-join-btn">${pt ? 'ENTRAR NA SALA' : 'JOIN ROOM'}</button>
+            <button type="button" class="shop-btn" id="coop-refresh-btn">${pt ? 'ATUALIZAR' : 'REFRESH'}</button>
+          </div>
         </div>
-        <div class="coop-join-row">
-          <input type="text" class="coop-input code" id="coop-code-in" maxlength="4" placeholder="${pt ? 'CÓDIGO (EX: AQ42)' : 'CODE (E.G. AQ42)'}">
-          <button type="button" class="shop-btn" id="coop-join-btn">${pt ? 'ENTRAR NA SALA' : 'JOIN ROOM'}</button>
-          <button type="button" class="shop-btn" id="coop-refresh-btn">${pt ? 'ATUALIZAR' : 'REFRESH'}</button>
-        </div>
-        <div class="inv-sec-title">${pt ? 'SALAS ONLINE (GLOBAL + LAN)' : 'ONLINE ROOMS (CLOUD + LAN)'}</div>
+        <div class="inv-sec-title">${pt ? 'SALAS ONLINE · SÃO PAULO' : 'ONLINE ROOMS · SÃO PAULO'}</div>
         <div class="coop-rooms">${buildRoomsHtml(pt)}</div>
       `;
 
@@ -1929,7 +1936,12 @@
     body.querySelectorAll('[data-route]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        setRoutePref(btn.dataset.route);
+        setRoutePref(btn.dataset.route || 'auto');
+        if (sbConnected && sbLobbyJoined) {
+          sbSend('realtime:hc_lobby_v1', 'broadcast', {
+            type: 'broadcast', event: 'sb_ping', payload: { from: myUid, t: performance.now() }
+          });
+        }
         lastSoundCb?.('ui_tap');
       });
     });
