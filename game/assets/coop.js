@@ -213,8 +213,10 @@
   function connectLan() {
     if (lanWs && (lanWs.readyState === 0 || lanWs.readyState === 1)) return;
     if (lanReconnectTimer) { clearTimeout(lanReconnectTimer); lanReconnectTimer = null; }
-    // Only attempt LAN WS when served over http/https (not file://)
-    if (!location.host) return;
+    // Only attempt local LAN WS when running on localhost or a private LAN IP (avoids WS errors on Vercel/GitHub Pages)
+    const h = location.hostname || '';
+    const isLocalHost = h === '127.0.0.1' || h === 'localhost' || /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+    if (!location.host || !isLocalHost) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     try {
       lanWs = new WebSocket(`${proto}//${location.host}/ws`);
