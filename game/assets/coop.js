@@ -93,6 +93,11 @@
   let activeAttackerId = null;
   let lastLocalRolling = false;
   let respawnTimer = 0;
+  let startedMatchKey = null;
+  let joinedAsGuest = false;
+  let joinedHostHint = null;
+  let joinedAt = 0;
+  let pendingSquadWarp = false;
 
   // Remote peers keyed by id & authoritative per-player scoreboard (id -> { kills, score })
   const peers = new Map();
@@ -371,7 +376,7 @@
     if (!sbRoomCode || activeTransport !== 'supabase') return;
     const now = performance.now();
     for (const [uid, m] of sbRoomMembers) {
-      if (uid !== myUid && now - m.ts > 9000) sbRoomMembers.delete(uid);
+      if (uid !== myUid && now - m.ts > 16000) sbRoomMembers.delete(uid);
     }
     const members = Array.from(sbRoomMembers.values()).sort((a, b) => {
       const oa = a.order || 9e15, ob = b.order || 9e15;
@@ -380,7 +385,16 @@
     });
     if (!members.length) return;
 
-    const host = members[0];
+    let host = members[0];
+    if (joinedAsGuest && host.id === myUid && now - joinedAt < 9000) {
+      const other = members.find((m) => m.id !== myUid);
+      if (other) {
+        host = other;
+      } else {
+        const hint = joinedHostHint || (currentRoom?.hostId && currentRoom.hostId !== myUid ? currentRoom.hostId : '__pending_host__');
+        host = { id: hint };
+      }
+    }
     const prevHostId = currentRoom?.hostId;
     const anyStarted = currentRoom?.started || members.some((m) => m.started);
     const seed = currentRoom?.seed || (members.find((m) => m.seed)?.seed) || Math.floor(Math.random() * 1e9);
@@ -836,15 +850,30 @@
         refreshUiIfOpen();
         break;
 
-      case 'start':
+      case 'start': {
+        const roomCode = currentRoom?.code || msg.room?.code || sbRoomCode || '';
+        const matchKey = `${roomCode}:${msg.seed}`;
+        const alreadyStarted = inCoopMatch && startedMatchKey === matchKey;
+        const msgFloor = msg.floor || 1;
+        if (msg.room && !alreadyStarted) currentRoom = msg.room;
         if (currentRoom) {
           currentRoom.started = true;
           currentRoom.seed = msg.seed;
-          currentRoom.floor = msg.floor || 1;
+          currentRoom.floor = Math.max(currentRoom.floor || 1, msgFloor);
         }
-        if (msg.room) currentRoom = msg.room;
         inCoopMatch = true;
         statusError = '';
+        if (alreadyStarted) {
+          if (currentRoom && Array.isArray(currentRoom.players)) {
+            for (const pl of currentRoom.players) {
+              if (pl.id !== myId && pl.state) upsertPeer(pl.id, pl.name, pl.state);
+            }
+          }
+          if (msgFloor > (lastLvRef?.depth || 1)) onFloorSyncCb?.(msgFloor);
+          break;
+        }
+        startedMatchKey = matchKey;
+        if (currentRoom?.hostId && currentRoom.hostId !== myUid) pendingSquadWarp = true;
         respawnTimer = 0;
         pendingEvents.length = 0;
         playerScoreboard.clear();
@@ -859,10 +888,15 @@
             if (pl.id !== myId && pl.state) upsertPeer(pl.id, pl.name, pl.state);
           }
         }
-        onStartMatchCb?.(msg.seed, msg.floor || 1);
+        onStartMatchCb?.(msg.seed, msgFloor);
         break;
+      }
 
       case 'peer_state':
+        if (msg.id) {
+          const rm = sbRoomMembers.get(msg.id);
+          if (rm) rm.ts = performance.now();
+        }
         if (msg.s) upsertPeer(msg.id, msg.name, msg.s);
         break;
 
@@ -928,6 +962,11 @@
     activeTransport = 'supabase';
     myId = myUid;
     myJoinOrder = 1; // Creator gets lowest order -> guaranteed Host
+    startedMatchKey = null;
+    joinedAsGuest = false;
+    joinedHostHint = null;
+    joinedAt = 0;
+    pendingSquadWarp = false;
     sbRoomCode = genCode();
     sbRoomTopic = `realtime:hc_room_${sbRoomCode}`;
     sbRoomMembers.clear();
@@ -990,10 +1029,15 @@
     sbRoomCode = code;
     sbRoomTopic = `realtime:hc_room_${code}`;
     sbRoomMembers.clear();
+    joinedAsGuest = true;
+    joinedHostHint = meta?.hostId || null;
+    joinedAt = performance.now();
+    startedMatchKey = null;
+    pendingSquadWarp = false;
     sbRoomMembers.set(myUid, { ...buildMyRosterPayload('roster_pong'), ts: performance.now() });
     currentRoom = {
       code,
-      hostId: meta?.hostId || null,
+      hostId: meta?.hostId || '__pending_host__',
       started: !!meta?.started,
       seed: meta?.seed || 0,
       floor: meta?.floor || 1,
@@ -1004,7 +1048,9 @@
     refreshUiIfOpen();
 
     if (meta?.started && meta?.seed) {
+      startedMatchKey = `${code}:${meta.seed}`;
       inCoopMatch = true;
+      pendingSquadWarp = true;
       onStartMatchCb?.(meta.seed, meta.floor || 1);
     }
   }
@@ -1205,15 +1251,123 @@
       lv.foes.length = 0;
       lv.pickups.length = 0;
       lv.boss = null;
+      pendingSquadWarp = true;
+    }
+  }
+
+  function findSafeSpotNear(lv, tx, tz) {
+    const level = lv?.level;
+    if (!level || typeof level.free !== 'function') return { x: tx, z: tz };
+    const doors = lv.plan?.doors || [];
+    const nearDoor = (x, z) => doors.some((d) => Math.hypot(x - (d.cx + 0.5) * 3, z - (d.cz + 0.5) * 3) < 2.2);
+    const tReg = typeof level.regionAt === 'function' ? level.regionAt(tx, tz) : -1;
+    const isOk = (x, z, requireSameReg) => {
+      if (!level.free(x, z, 0.45) || nearDoor(x, z)) return false;
+      if (requireSameReg && tReg >= 0 && typeof level.regionAt === 'function') {
+        return level.regionAt(x, z) === tReg;
+      }
+      return true;
+    };
+    const radii = [0.9, 1.5, 2.2, 0.45, 2.9];
+    for (const reqReg of [true, false]) {
+      if (isOk(tx, tz, reqReg)) return { x: tx, z: tz };
+      for (const r of radii) {
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const cx = tx + Math.cos(a) * r;
+          const cz = tz + Math.sin(a) * r;
+          if (isOk(cx, cz, reqReg)) return { x: cx, z: cz };
+        }
+      }
+    }
+    if (tReg >= 0 && lv.plan?.rooms?.[tReg]?.cells?.length && lv.plan?.w) {
+      const rm = lv.plan.rooms[tReg];
+      for (const c of rm.cells) {
+        const cx = (c % lv.plan.w + 0.5) * 3;
+        const cz = (Math.floor(c / lv.plan.w) + 0.5) * 3;
+        if (level.free(cx, cz, 0.45) && !nearDoor(cx, cz)) return { x: cx, z: cz };
+      }
+    }
+    return { x: tx, z: tz };
+  }
+
+  function trySquadWarp(lv) {
+    if (!isGuest() || !pendingSquadWarp || !lv?.player?.alive || lv.mode !== 'play') return;
+    const f = lv.depth || 1;
+    let target = (currentRoom?.hostId && peers.get(currentRoom.hostId)) || null;
+    if (!target || !target.alive || target.floor !== f) {
+      target = null;
+      for (const p of peers.values()) {
+        if (p.alive && p.floor === f) { target = p; break; }
+      }
+    }
+    if (!target) return;
+    const dist = Math.hypot(target.x - lv.player.x, target.z - lv.player.z);
+    if (dist <= 5.5) {
+      pendingSquadWarp = false;
+      return;
+    }
+    const safe = findSafeSpotNear(lv, target.x, target.z);
+    lv.player.x = safe.x;
+    lv.player.z = safe.z;
+    lv.player.vx = 0;
+    lv.player.vz = 0;
+    lv.player.ghostT = Math.max(lv.player.ghostT || 0, 2.5);
+    lv.td?.snap?.();
+    lv.fx?.glitch?.(safe.x, safe.z, 1.4, [0.4, 1.4, 1.1], 0.5);
+    lv.events?.push?.({
+      type: 'banner',
+      title: isPt() ? 'ESQUADRÃO SINCRONIZADO' : 'SQUAD SYNCED',
+      tone: 'ok',
+      sub: isPt() ? 'TELEPORTADO PARA A EQUIPE' : 'WARPED TO TEAMMATES'
+    });
+    pendingSquadWarp = false;
+  }
+
+  function unstickPlayerFromDoors(lv) {
+    const p = lv?.player;
+    if (!p?.alive || lv.mode !== 'play' || !lv.level?.free || !Array.isArray(lv.plan?.doors)) return;
+    for (const d of lv.plan.doors) {
+      if (d.open > 0.84) continue;
+      const cx = (d.cx + 0.5) * 3;
+      const cz = (d.cz + 0.5) * 3;
+      const along = d.axis === 'x' ? Math.abs(p.x - cx) : Math.abs(p.z - cz);
+      const perp = d.axis === 'x' ? (p.z - cz) : (p.x - cx);
+      if (along < 1.55 && Math.abs(perp) < 0.72 && !lv.level.free(p.x, p.z, 0.34)) {
+        const signs = perp >= 0 ? [1, -1] : [-1, 1];
+        for (const s of signs) {
+          for (const dist of [0.88, 1.18]) {
+            const nx = d.axis === 'x' ? p.x : cx + s * dist;
+            const nz = d.axis === 'x' ? cz + s * dist : p.z;
+            if (lv.level.free(nx, nz, 0.35)) {
+              p.x = nx;
+              p.z = nz;
+              p.vx = 0;
+              p.vz = 0;
+              return;
+            }
+          }
+        }
+      }
     }
   }
 
   function onStartSolo() {
+    startedMatchKey = null;
+    joinedAsGuest = false;
+    joinedHostHint = null;
+    joinedAt = 0;
+    pendingSquadWarp = false;
     leaveRoom(true);
   }
 
   function onQuitToTitle() {
     respawnTimer = 0;
+    startedMatchKey = null;
+    joinedAsGuest = false;
+    joinedHostHint = null;
+    joinedAt = 0;
+    pendingSquadWarp = false;
     leaveRoom(true);
   }
 
@@ -1462,15 +1616,19 @@
       const [nid, kind, x, y, z, face, hp, maxHp, state, scale, elite, champion, awake, room] = row;
       seenNids.add(nid);
       let f = byId.get(nid);
-      if (!f && FoeCtor) {
-        f = new FoeCtor(kind, x, z, room, !!elite, lv.depth);
-        f._netId = nid; f.champion = !!champion; f.scale = scale;
-        f.maxHp = maxHp; f.hp = hp; f.y = y; f.face = face;
-        f.state = state; f.awake = !!awake;
-        f._tx = x; f._ty = y; f._tz = z; f._tface = face;
-        lv.foes.push(f);
-        if (kind === 'matriarch') lv.boss = f;
-        if (state === 'spawn') lv.fx.glitch?.(x, z, 1.4);
+      if (!f && FoeCtor && kind && typeof kind === 'string') {
+        try {
+          f = new FoeCtor(kind, x, z, room, !!elite, lv.depth);
+          f._netId = nid; f.champion = !!champion; f.scale = scale;
+          f.maxHp = maxHp; f.hp = hp; f.y = y; f.face = face;
+          f.state = state; f.awake = !!awake;
+          f._tx = x; f._ty = y; f._tz = z; f._tface = face;
+          lv.foes.push(f);
+          if (kind === 'matriarch') lv.boss = f;
+          if (state === 'spawn') lv.fx.glitch?.(x, z, 1.4);
+        } catch {
+          continue;
+        }
       } else if (f) {
         if (hp < f.hp) f.flash = 0.8;
         f.hp = hp; f.maxHp = maxHp; f.state = state; f.awake = !!awake;
@@ -1558,8 +1716,28 @@
       f.t = (f.t || 0) + dt;
       f.flash = Math.max(0, (f.flash || 0) - dt * 5);
     }
+    const localP = lv.player;
+    const f = lv.depth || 1;
     for (const d of lv.plan.doors) {
-      if (d._targetOpen !== undefined) d.open += (d._targetOpen - d.open) * Math.min(1, dt * 16);
+      let localNear = false;
+      if (!d.locked && lv.mode !== 'lift' && localP) {
+        const cx = (d.cx + 0.5) * 3, cz = (d.cz + 0.5) * 3;
+        if (Math.hypot(localP.x - cx, localP.z - cz) < 3.0) {
+          localNear = true;
+        } else {
+          for (const pr of peers.values()) {
+            if (pr.alive && pr.floor === f && Math.hypot(pr.x - cx, pr.z - cz) < 3.0) {
+              localNear = true;
+              break;
+            }
+          }
+        }
+      }
+      if (localNear) {
+        d.open = Math.min(1, d.open + dt * 3.4);
+      } else if (d._targetOpen !== undefined) {
+        d.open += (d._targetOpen - d.open) * Math.min(1, dt * 16);
+      }
     }
     guestCheckPickups(lv);
   }
@@ -1655,8 +1833,12 @@
       }
     }
 
+    trySquadWarp(lv);
+    unstickPlayerFromDoors(lv);
+
     while (pendingEvents.length) {
       const ev = pendingEvents.shift();
+      try {
       if (ev.floor && ev.floor !== lv.depth) continue;
 
       if (ev.type === 'world_snap') {
@@ -1734,6 +1916,7 @@
           lv.sfx?.(ev.powerId === 'flare' || ev.powerId === 'plasma_barrage' ? 'flare_throw' : 'arc', ev.x, ev.z, 0.75);
         }
       }
+      } catch (err) { console.warn('[COOP] event err', err); }
     }
   }
 
