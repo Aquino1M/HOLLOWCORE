@@ -90,16 +90,22 @@
   let guestBlitzLeft = -1;
   let applyingRemoteDamage = false;
   let applyingRemoteBreak = false;
+  let activeAttackerId = null;
   let respawnTimer = 0;
 
-  // Remote peers keyed by id
+  // Remote peers keyed by id & authoritative per-player scoreboard (id -> { kills, score })
   const peers = new Map();
   const pendingEvents = [];
+  const playerScoreboard = new Map();
 
-  // Floating overhead nameplate overlay + Live Ping HUD
+  // Floating overhead nameplate overlay + Live Ping HUD + Tab Scoreboard
   let platesRoot = null;
   const plateEls = new Map();
   let netHudEl = null;
+  let tabEl = null;
+  let tabOpen = false;
+  let tabStyleDone = false;
+  let lastLvRef = null;
 
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -689,7 +695,8 @@
       out.s = {
         x: msg.x, z: msg.z, yaw: msg.yaw, vx: msg.vx, vz: msg.vz,
         hp: msg.hp, maxHp: msg.maxHp, gun: msg.gun, skin: msg.skin,
-        roll: msg.roll, alive: msg.alive, floor: msg.floor
+        roll: msg.roll, alive: msg.alive, floor: msg.floor,
+        ping: getBestRouteInfo().ping
       };
     } else {
       out.id = myUid;
@@ -751,6 +758,7 @@
         roll: s.roll ?? -1,
         alive: s.alive !== false,
         floor: s.floor || 1,
+        ping: typeof s.ping === 'number' ? s.ping : null,
         runPh: 0,
         runK: 0,
         lastSeen: performance.now()
@@ -770,6 +778,7 @@
       p.roll = s.roll ?? -1;
       p.alive = s.alive !== false;
       p.floor = s.floor || p.floor;
+      if (typeof s.ping === 'number') p.ping = s.ping;
       p.lastSeen = performance.now();
     }
   }
@@ -820,6 +829,9 @@
         statusError = '';
         respawnTimer = 0;
         pendingEvents.length = 0;
+        playerScoreboard.clear();
+        activeAttackerId = null;
+        setTabVisible(false);
         if (activeTransport === 'supabase' && currentRoom?.hostId === myUid) {
           trackSbRoomPresence();
           trackSbLobbyRoom();
@@ -1034,6 +1046,8 @@
   function clearPeers() {
     peers.clear();
     pendingEvents.length = 0;
+    playerScoreboard.clear();
+    activeAttackerId = null;
     guestLockInfo = null;
     guestBlitzLeft = -1;
     clearNameplates();
@@ -1043,6 +1057,8 @@
     for (const el of plateEls.values()) el.remove();
     plateEls.clear();
     if (netHudEl) { netHudEl.remove(); netHudEl = null; }
+    setTabVisible(false);
+    if (tabEl) { tabEl.remove(); tabEl = null; }
   }
 
   function ensurePlatesRoot() {
@@ -1080,7 +1096,8 @@
     const ms = badge.ping !== null ? `${badge.ping} ms` : '...';
     const cls = badge.ping === null ? '' : badge.ping < 45 ? 'good' : badge.ping < 100 ? 'mid' : 'bad';
     netHudEl.className = `coop-net-hud ${cls}`;
-    netHudEl.innerHTML = `<i></i><span>${badge.label} · ${ms}</span>`;
+    netHudEl.innerHTML = `<i></i><span>${badge.label} · ${ms} · [TAB]</span>`;
+    if (tabOpen) renderTabScoreboard();
   }
 
   function refreshUiIfOpen() {
@@ -1129,6 +1146,7 @@
   }
 
   function onFloorSetup(lv) {
+    lastLvRef = lv || null;
     guestLockInfo = null;
     guestBlitzLeft = -1;
     respawnTimer = 0;
@@ -1136,6 +1154,26 @@
     nextPid = 1;
     grantedPids.clear();
     if (!inCoopMatch || !lv) return;
+
+    if (!lv._coopKillHooked && typeof lv.onKill === 'function') {
+      lv._coopKillHooked = true;
+      const origOnKill = lv.onKill.bind(lv);
+      lv.onKill = (foe, silent = false) => {
+        const prevScore = lv.score || 0;
+        const res = origOnKill(foe, silent);
+        const pts = Math.max(0, Math.round((lv.score || 0) - prevScore));
+        if (inCoopMatch && isHost()) {
+          const killerId = activeAttackerId || myId;
+          if (killerId) {
+            const cur = playerScoreboard.get(killerId) || { kills: 0, score: 0 };
+            cur.kills += 1;
+            cur.score += pts;
+            playerScoreboard.set(killerId, cur);
+          }
+        }
+        return res;
+      };
+    }
 
     if (isHost()) {
       for (const f of lv.foes) f._netId = nextNetId++;
@@ -1364,6 +1402,19 @@
       }
     }
 
+    const sbObj = {};
+    if (myId) {
+      const mine = playerScoreboard.get(myId) || { kills: 0, score: 0 };
+      sbObj[myId] = [mine.kills, mine.score];
+    }
+    for (const pl of (currentRoom?.players || [])) {
+      const st = playerScoreboard.get(pl.id) || { kills: 0, score: 0 };
+      sbObj[pl.id] = [st.kills, st.score];
+    }
+    for (const [id, st] of playerScoreboard) {
+      if (!sbObj[id]) sbObj[id] = [st.kills, st.score];
+    }
+
     sendGameMsg({
       type: 'world_snap',
       floor: lv.depth || 1,
@@ -1374,6 +1425,7 @@
       lock: lock || null,
       blitz: r2(lv.blitzLeft()),
       score: Math.round(lv.score || 0),
+      sb: sbObj,
       obj: lv.objective || '',
       lift: !!lv.liftOnline,
       gens: lv.gens || 0,
@@ -1455,6 +1507,13 @@
       }
     }
     lv.score = snap.score ?? lv.score;
+    if (snap.sb && typeof snap.sb === 'object') {
+      for (const [id, row] of Object.entries(snap.sb)) {
+        if (Array.isArray(row)) {
+          playerScoreboard.set(id, { kills: Number(row[0]) || 0, score: Number(row[1]) || 0 });
+        }
+      }
+    }
     if (snap.obj) lv.objective = snap.obj;
     lv.liftOnline = !!snap.lift;
     lv.gens = snap.gens ?? lv.gens;
@@ -1489,6 +1548,7 @@
 
   function tick(lv, dt) {
     if (!inCoopMatch || !lv || !lv.player) return;
+    lastLvRef = lv;
 
     if (!lv.player.alive && hasLivingTeammate(lv)) {
       respawnTimer += dt;
@@ -1614,10 +1674,14 @@
         }
         if (target) {
           applyingRemoteDamage = true;
+          activeAttackerId = ev.from || ev.id || null;
           try {
             if (target.damage(lv, ev.dmg, ev.dx, ev.dz)) lv.onKill(target);
             lv.fx.sparks?.(target.x, target.cy, target.z, -ev.dx, 0.4, -ev.dz, 3, 6);
-          } finally { applyingRemoteDamage = false; }
+          } finally {
+            applyingRemoteDamage = false;
+            activeAttackerId = null;
+          }
         }
       } else if (ev.type === 'peer_skill') {
         if (!window.__HC_VFX?.playPeerSpell?.(lv, ev.powerId, ev.x, ev.z, ev.yaw || 0, ev.slot || 0)) {
@@ -1964,6 +2028,187 @@
     });
   }
 
+  // =========================================================================
+  // CO-OP TAB SCOREBOARD (PLAYERS, SCORE, KILLS, WEAPON, HP, LIVE PING)
+  // =========================================================================
+  function escHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function ensureTabStyles() {
+    if (tabStyleDone || !document?.head) return;
+    tabStyleDone = true;
+    const st = document.createElement('style');
+    st.id = 'hc-coop-tab-style';
+    st.textContent = `
+      #hc-coop-tab{position:fixed;inset:0;z-index:9500;display:none;align-items:center;justify-content:center;background:rgba(3,9,9,.56);backdrop-filter:blur(5px);pointer-events:none;font-family:'Share Tech Mono',monospace;color:#dff7ee}
+      #hc-coop-tab.on{display:flex}
+      .hc-tab-card{width:min(740px,92vw);background:linear-gradient(180deg,rgba(7,20,18,.96),rgba(4,12,11,.97));border:1px solid rgba(134,255,190,.38);box-shadow:0 18px 60px rgba(0,0,0,.72),inset 0 0 28px rgba(83,238,255,.08);padding:18px 22px;border-radius:6px}
+      .hc-tab-hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid rgba(134,255,190,.2);padding-bottom:10px;margin-bottom:12px}
+      .hc-tab-title{font-family:'Chakra Petch',sans-serif;font-weight:700;font-size:18px;letter-spacing:.12em;color:#86ffbe}
+      .hc-tab-meta{font-size:12px;color:#9bc4b6;letter-spacing:.08em}
+      .hc-tab-tbl{width:100%;border-collapse:collapse;font-size:13px}
+      .hc-tab-tbl th{text-align:left;font-size:11px;letter-spacing:.12em;color:#7ca89a;padding:6px 8px;border-bottom:1px solid rgba(134,255,190,.16);font-weight:400}
+      .hc-tab-tbl th.num,.hc-tab-tbl td.num{text-align:right}
+      .hc-tab-tbl td{padding:9px 8px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align:middle}
+      .hc-tab-row.me{background:rgba(134,255,190,.09)}
+      .hc-tab-row.dead{opacity:.62}
+      .hc-tab-nm{display:flex;align-items:center;gap:8px;font-family:'Chakra Petch',sans-serif;font-weight:700;font-size:14px}
+      .hc-tab-dot{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}
+      .hc-tab-tag{font-family:'Share Tech Mono',monospace;font-size:10px;padding:1px 5px;border-radius:3px;border:1px solid rgba(134,255,190,.45);color:#86ffbe;letter-spacing:.08em}
+      .hc-tab-tag.host{border-color:rgba(255,210,77,.65);color:#ffd24d}
+      .hc-tab-hp{display:inline-flex;align-items:center;gap:7px}
+      .hc-tab-bar{width:64px;height:5px;background:rgba(255,255,255,.12);border-radius:2px;overflow:hidden}
+      .hc-tab-bar i{display:block;height:100%}
+      .hc-tab-ping{display:inline-block;padding:2px 7px;border-radius:3px;font-size:12px;border:1px solid rgba(255,255,255,.15)}
+      .hc-tab-ping.good{color:#6effbe;border-color:rgba(110,255,190,.4);background:rgba(110,255,190,.08)}
+      .hc-tab-ping.mid{color:#ffd24d;border-color:rgba(255,210,77,.45);background:rgba(255,210,77,.08)}
+      .hc-tab-ping.bad{color:#ff5c77;border-color:rgba(255,92,119,.45);background:rgba(255,92,119,.1)}
+      .hc-tab-foot{margin-top:10px;display:flex;justify-content:space-between;font-size:11px;color:#7ca89a;letter-spacing:.08em}
+    `;
+    document.head.appendChild(st);
+  }
+
+  function getScoreboardRows() {
+    const shop = window.__HC_SHOP;
+    const badge = getBestRouteInfo();
+    const lp = lastLvRef?.player;
+    const myDepth = lastLvRef?.depth || currentRoom?.floor || 1;
+    const rows = [];
+
+    const selfSt = playerScoreboard.get(myId) || { kills: 0, score: 0 };
+    rows.push({
+      id: myId,
+      name: nickname,
+      isSelf: true,
+      isHost: currentRoom?.hostId === myId,
+      skin: getMySkinId(),
+      gun: (lp?.gun || 'hornet').toUpperCase(),
+      hp: Math.max(0, Math.round(lp?.hp ?? 100)),
+      maxHp: Math.max(1, Math.round(lp?.maxHp ?? 100)),
+      alive: lp ? !!lp.alive : true,
+      floor: myDepth,
+      kills: selfSt.kills,
+      score: selfSt.score,
+      ping: badge.ping
+    });
+
+    for (const p of peers.values()) {
+      const st = playerScoreboard.get(p.id) || { kills: 0, score: 0 };
+      const pPing = typeof p.ping === 'number'
+        ? p.ping
+        : (p.id && rtcPeers.get(p.id)?.pingMs != null ? rtcPeers.get(p.id).pingMs : badge.ping);
+      rows.push({
+        id: p.id,
+        name: p.name,
+        isSelf: false,
+        isHost: currentRoom?.hostId === p.id,
+        skin: p.skin || 'rin_classic',
+        gun: (p.gun || 'hornet').toUpperCase(),
+        hp: Math.max(0, Math.round(p.hp ?? 100)),
+        maxHp: Math.max(1, Math.round(p.maxHp ?? 100)),
+        alive: p.alive !== false,
+        floor: p.floor || myDepth,
+        kills: st.kills,
+        score: st.score,
+        ping: pPing
+      });
+    }
+
+    rows.sort((a, b) => (b.score - a.score) || (b.kills - a.kills) || (a.isSelf ? -1 : 1));
+    for (const r of rows) {
+      r.color = shop?.getSkinById?.(r.skin)?.portraitGlow || '#86ffbe';
+    }
+    return rows;
+  }
+
+  function renderTabScoreboard() {
+    if (!tabOpen || !inCoopMatch) return;
+    ensureTabStyles();
+    if (!tabEl || !document.body.contains(tabEl)) {
+      tabEl = document.createElement('div');
+      tabEl.id = 'hc-coop-tab';
+      document.body.appendChild(tabEl);
+    }
+    tabEl.classList.add('on');
+    const pt = isPt();
+    const rows = getScoreboardRows();
+    const teamScore = Math.round(lastLvRef?.score || rows.reduce((s, r) => s + r.score, 0));
+    const roomCode = currentRoom?.code || '---';
+    const floor = lastLvRef?.depth || currentRoom?.floor || 1;
+    const badge = getBestRouteInfo();
+
+    const rowsHtml = rows.map((r) => {
+      const pct = Math.max(0, Math.min(100, Math.round((r.hp / r.maxHp) * 100)));
+      const hpCol = pct > 50 ? '#6effbe' : pct > 25 ? '#ffd24d' : '#ff4d66';
+      const pCls = r.ping == null ? '' : r.ping < 45 ? 'good' : r.ping < 100 ? 'mid' : 'bad';
+      const pTxt = r.ping != null ? `${r.ping} ms` : '—';
+      const tags = (r.isHost ? `<span class="hc-tab-tag host">HOST</span>` : '')
+        + (r.isSelf ? `<span class="hc-tab-tag">${pt ? 'VOCÊ' : 'YOU'}</span>` : '');
+      const statusTxt = r.alive ? `B${r.floor} · ${r.gun}` : (pt ? 'ABATIDO' : 'DOWN');
+      return `
+        <tr class="hc-tab-row${r.isSelf ? ' me' : ''}${r.alive ? '' : ' dead'}">
+          <td><div class="hc-tab-nm"><span class="hc-tab-dot" style="color:${r.color};background:${r.color}"></span><span>${escHtml(r.name)}</span>${tags}</div></td>
+          <td>${statusTxt}</td>
+          <td><div class="hc-tab-hp"><span class="hc-tab-bar"><i style="width:${pct}%;background:${hpCol}"></i></span><span>${r.hp}/${r.maxHp}</span></div></td>
+          <td class="num"><b>${r.kills}</b></td>
+          <td class="num"><b>${String(r.score).padStart(6, '0')}</b></td>
+          <td class="num"><span class="hc-tab-ping ${pCls}">${pTxt}</span></td>
+        </tr>
+      `;
+    }).join('');
+
+    tabEl.innerHTML = `
+      <div class="hc-tab-card">
+        <div class="hc-tab-hdr">
+          <div class="hc-tab-title">${pt ? 'PLACAR DO ESQUADRÃO CO-OP' : 'CO-OP SQUAD SCOREBOARD'}</div>
+          <div class="hc-tab-meta">${pt ? 'SALA' : 'ROOM'} ${escHtml(roomCode)} · B${floor} · ${rows.length}/4</div>
+        </div>
+        <table class="hc-tab-tbl">
+          <thead>
+            <tr>
+              <th>${pt ? 'JOGADOR' : 'PLAYER'}</th>
+              <th>${pt ? 'STATUS' : 'STATUS'}</th>
+              <th>${pt ? 'VIDA' : 'HP'}</th>
+              <th class="num">${pt ? 'ABATES' : 'KILLS'}</th>
+              <th class="num">${pt ? 'PONTOS' : 'SCORE'}</th>
+              <th class="num">PING</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <div class="hc-tab-foot">
+          <span>${pt ? 'PONTUAÇÃO TOTAL DA EQUIPE' : 'TEAM TOTAL SCORE'}: <b>${String(teamScore).padStart(6, '0')}</b></span>
+          <span>${badge.label} · ${pt ? 'SOLTE [TAB] PARA FECHAR' : 'RELEASE [TAB] TO CLOSE'}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function setTabVisible(open) {
+    const next = !!(open && inCoopMatch);
+    tabOpen = next;
+    if (next) {
+      renderTabScoreboard();
+    } else if (tabEl) {
+      tabEl.classList.remove('on');
+    }
+  }
+
+  window.addEventListener?.('keydown', (e) => {
+    if (e.code !== 'Tab' || !inCoopMatch) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    e.preventDefault();
+    if (!tabOpen) setTabVisible(true);
+  });
+  window.addEventListener?.('keyup', (e) => {
+    if (e.code === 'Tab' && tabOpen) setTabVisible(false);
+  });
+  window.addEventListener?.('blur', () => {
+    if (tabOpen) setTabVisible(false);
+  });
+
   function connect() {
     connectSupabase();
     connectLan();
@@ -2035,6 +2280,8 @@
     drawPeers,
     updateNameplates,
     clearNameplates,
+    getScoreboard: getScoreboardRows,
+    setTabVisible,
     renderCoop
   };
 })();
