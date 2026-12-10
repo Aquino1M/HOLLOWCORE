@@ -388,6 +388,149 @@
     }
   }, 500);
 
+  // =========================================================================
+  // PERSONALIZED NARRATOR VOICE & RADIO SUBTITLES (REPLACES "RIN" WITH VIBEJAM NAME)
+  // =========================================================================
+  const VOICE_LINES_WITH_NAME = {
+    intro: (head, name, tail) => [
+      { url: head + 'intro_head.mp3', gap: 0.05 },
+      { url: name, gap: 0.14 },
+      { url: head + 'intro_tail.mp3', gap: 0 }
+    ],
+    zone_core: (head, name) => [
+      { url: head + 'zone_core_head.mp3', gap: 0.05 },
+      { url: name, gap: 0 }
+    ],
+    win: (head, name, tail) => [
+      { url: head + 'win_head.mp3', gap: 0.05 },
+      { url: name, gap: 0.14 },
+      { url: head + 'win_tail.mp3', gap: 0 }
+    ],
+    dead: (head, name) => [
+      { url: name, gap: 0.16 },
+      { url: name, gap: 0.06 },
+      { url: head + 'dead_tail.mp3', gap: 0 }
+    ]
+  };
+
+  let manifestPromise = null;
+  let manifestData = null;
+  const clipCache = new Map();
+
+  function loadNameManifest() {
+    if (!manifestPromise) {
+      manifestPromise = fetch('./assets/audio/voice_names/manifest.json')
+        .then((r) => (r.ok ? r.json() : {}))
+        .then((d) => { manifestData = d || {}; return manifestData; })
+        .catch(() => { manifestData = {}; return manifestData; });
+    }
+    return manifestPromise;
+  }
+
+  function sanitizeDisplayCallName(raw) {
+    const clean = String(raw || '')
+      .replace(/[|@].*$/, '')
+      .replace(/\s*[-–—].*$/, '')
+      .trim();
+    return (clean || 'Operativo').slice(0, 22);
+  }
+
+  function getPlayerCallName() {
+    if (!player || !player.handle) return '';
+    const h = String(player.handle).toLowerCase();
+    if (manifestData && manifestData[h]) return manifestData[h];
+    if (player.name) return sanitizeDisplayCallName(player.name);
+    return sanitizeDisplayCallName(player.handle);
+  }
+
+  function getVoiceTag() {
+    return player?.handle ? '@' + String(player.handle).toLowerCase() : '';
+  }
+
+  function formatRadioWho(translatedWho, rawWho) {
+    if (!player?.handle) return translatedWho;
+    if (rawWho === 'RIN' || String(translatedWho).toUpperCase() === 'RIN') {
+      return getPlayerCallName().toUpperCase();
+    }
+    return translatedWho;
+  }
+
+  function formatRadioLine(line) {
+    if (!player?.handle || typeof line !== 'string') return line;
+    const callName = getPlayerCallName();
+    return line.replace(/\bRin\b/g, callName);
+  }
+
+  function decodeAudioUrl(ctx, url) {
+    const key = url;
+    if (!clipCache.has(key)) {
+      const p = fetch(url)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status))))
+        .then((ab) => ctx.decodeAudioData(ab))
+        .catch(() => null);
+      clipCache.set(key, p);
+    }
+    return clipCache.get(key);
+  }
+
+  function trimBounds(buf) {
+    const ch = buf.getChannelData(0);
+    const len = ch.length;
+    const thr = 0.008;
+    const pad = Math.floor(buf.sampleRate * 0.015);
+    let s = 0;
+    while (s < len && Math.abs(ch[s]) < thr) s++;
+    let e = len - 1;
+    while (e > s && Math.abs(ch[e]) < thr) e--;
+    s = Math.max(0, s - pad);
+    e = Math.min(len, e + pad + 1);
+    return { start: s, end: Math.max(s + 1, e) };
+  }
+
+  function concatBuffers(ctx, segments) {
+    const valid = segments.filter((s) => s.buf && s.buf.length > 0);
+    if (!valid.length) return null;
+    const sr = ctx.sampleRate || valid[0].buf.sampleRate || 24000;
+    const ranges = valid.map((s) => ({ ...s, ...trimBounds(s.buf) }));
+    let totalSamples = 0;
+    for (const r of ranges) {
+      totalSamples += (r.end - r.start) + Math.round((r.gap || 0) * sr);
+    }
+    if (totalSamples <= 0) return null;
+    const out = ctx.createBuffer(1, totalSamples, sr);
+    const dst = out.getChannelData(0);
+    let offset = 0;
+    for (const r of ranges) {
+      const src = r.buf.getChannelData(0);
+      const count = r.end - r.start;
+      const fade = Math.min(Math.floor(sr * 0.006), Math.floor(count / 4));
+      for (let i = 0; i < count && offset + i < totalSamples; i++) {
+        let smp = src[r.start + i];
+        if (fade > 0 && i < fade) smp *= i / fade;
+        else if (fade > 0 && i >= count - fade) smp *= (count - 1 - i) / fade;
+        dst[offset + i] = smp;
+      }
+      offset += count + Math.round((r.gap || 0) * sr);
+    }
+    return out;
+  }
+
+  async function buildPersonalizedVoice(lineKey, ctx, lang) {
+    if (!player?.handle || !ctx || !VOICE_LINES_WITH_NAME[lineKey]) return null;
+    const m = await loadNameManifest();
+    const h = String(player.handle).toLowerCase();
+    const nameUrl = (m && h in m)
+      ? `./assets/audio/voice_names/${encodeURIComponent(h)}.mp3`
+      : './assets/audio/voice_names/_default.mp3';
+    const partsDir = lang === 'en' ? './assets/audio/voice/parts/' : './assets/audio/voice_pt/parts/';
+    const plan = VOICE_LINES_WITH_NAME[lineKey](partsDir, nameUrl);
+    const bufs = await Promise.all(plan.map((item) => decodeAudioUrl(ctx, item.url)));
+    if (bufs.some((b) => !b)) return null;
+    return concatBuffers(ctx, plan.map((item, idx) => ({ buf: bufs[idx], gap: item.gap })));
+  }
+
+  loadNameManifest();
+
   window.addEventListener('DOMContentLoaded', () => {
     initSdkIfReady();
     renderWidget();
@@ -399,9 +542,15 @@
     getGameId: () => gameId,
     getPlayer: () => player,
     getPlaytime: () => playtime,
+    getVoiceTag,
+    getPlayerCallName,
+    formatRadioWho,
+    formatRadioLine,
+    buildPersonalizedVoice,
     syncCloudSave,
     _syncOnLogin: syncOnLogin,
     _mergeSaves: mergeSaves,
+    _concatBuffers: concatBuffers,
     login: () => window.VibeJam?.login(),
     openReview: () => window.VibeJam?.openReview(),
     renderWidget
