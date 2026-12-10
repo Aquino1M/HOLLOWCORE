@@ -1,9 +1,9 @@
 (function () {
   const NAME_KEY = 'hollowcore.coopName';
   const ROUTE_KEY = 'hollowcore.coopRoute';
-  const SB_URL = 'https://lamzmuqetigcjecikhpd.supabase.co';
-  const SB_KEY = 'sb_publishable_VYi35fw3P6etfRlWOogKtA_98vL_fW4';
-  const SB_WS_URL = `wss://lamzmuqetigcjecikhpd.supabase.co/realtime/v1/websocket?apikey=${SB_KEY}&vsn=1.0.0`;
+  const SB_URL = 'https://dpykskkpgskccpydzotm.supabase.co';
+  const SB_KEY = 'sb_publishable_iFKHvaNLMyMC0YdrbmqOGQ_iE_Lkbpl';
+  const SB_WS_URL = `wss://dpykskkpgskccpydzotm.supabase.co/realtime/v1/websocket?apikey=${SB_KEY}&vsn=1.0.0`;
   const ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },

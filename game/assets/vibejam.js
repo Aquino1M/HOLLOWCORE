@@ -5,8 +5,8 @@
   const VJ_OWNER_KEY = 'hollowcore.vjOwner';
   const DEFAULT_GAME_ID = 'vj_31c7fb264f5c';
 
-  const SB_URL = 'https://lamzmuqetigcjecikhpd.supabase.co';
-  const SB_KEY = 'sb_publishable_VYi35fw3P6etfRlWOogKtA_98vL_fW4';
+  const SB_URL = 'https://dpykskkpgskccpydzotm.supabase.co';
+  const SB_KEY = 'sb_publishable_iFKHvaNLMyMC0YdrbmqOGQ_iE_Lkbpl';
 
   let gameId = loadGameId();
   let initialized = false;
@@ -65,6 +65,35 @@
     return Array.isArray(rows) && rows.length ? rows[0] : null;
   }
 
+  async function pushAccountRecord(profile, sec) {
+    const handle = profile?.handle;
+    if (!handle) return false;
+    try {
+      const res = await fetch(`${SB_URL}/rest/v1/hc_accounts?on_conflict=vj_handle`, {
+        method: 'POST',
+        headers: {
+          apikey: SB_KEY,
+          Authorization: `Bearer ${SB_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({
+          vj_handle: handle,
+          display_name: profile.name || handle,
+          level: Number(profile.level) || 0,
+          title: profile.title || '',
+          xp: Number(profile.xp) || 0,
+          playtime_sec: Math.max(0, Math.floor(sec || 0)),
+          last_login_at: new Date().toISOString()
+        }),
+        keepalive: true
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   async function pushCloudSave(handle, saveData) {
     if (!handle || !saveData) return false;
     const res = await fetch(`${SB_URL}/rest/v1/hc_saves?on_conflict=vj_handle`, {
@@ -78,6 +107,8 @@
       body: JSON.stringify({
         vj_handle: handle,
         save_data: saveData,
+        credits: Number(saveData.credits) || 500,
+        best_score: Number(saveData.bestScore) || 0,
         updated_at: new Date().toISOString()
       }),
       keepalive: true
@@ -113,8 +144,9 @@
     };
   }
 
-  async function syncOnLogin(handle) {
+  async function syncOnLogin(handle, profileObj) {
     if (!handle) return;
+    pushAccountRecord(profileObj || player || { handle }, playtime?.seconds || 0);
     const shop = window.__HC_SHOP;
     if (!shop?.exportSave || !shop?.importSave) return;
 
@@ -196,7 +228,7 @@
         const prevH = player?.handle || '';
         player = p || null;
         if (p && p.handle) {
-          if (prevH !== p.handle) syncOnLogin(p.handle);
+          if (prevH !== p.handle) syncOnLogin(p.handle, p);
         } else {
           cloudReadyForHandle = '';
           cloudStatus = '';
@@ -206,6 +238,7 @@
       });
       vj.on('playtime', (pt) => {
         playtime = pt || null;
+        if (player?.handle) pushAccountRecord(player, pt?.seconds || 0);
         renderWidget();
       });
       vj.on('unlock', () => {
