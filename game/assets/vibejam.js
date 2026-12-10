@@ -3,7 +3,7 @@
 
   const VJ_STORAGE_KEY = 'hollowcore.vjGameId';
   // Replace with your VibeJam game ID from vibejam.dev -> Meus jogos (e.g. 'vj_abc123...')
-  const DEFAULT_GAME_ID = '';
+  const DEFAULT_GAME_ID = 'vj_31c7fb264f5c';
 
   let gameId = loadGameId();
   let initialized = false;
