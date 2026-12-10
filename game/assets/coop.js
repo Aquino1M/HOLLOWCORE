@@ -91,6 +91,7 @@
   let applyingRemoteDamage = false;
   let applyingRemoteBreak = false;
   let activeAttackerId = null;
+  let lastLocalRolling = false;
   let respawnTimer = 0;
 
   // Remote peers keyed by id & authoritative per-player scoreboard (id -> { kills, score })
@@ -695,7 +696,7 @@
       out.s = {
         x: msg.x, z: msg.z, yaw: msg.yaw, vx: msg.vx, vz: msg.vz,
         hp: msg.hp, maxHp: msg.maxHp, gun: msg.gun, skin: msg.skin,
-        roll: msg.roll, alive: msg.alive, floor: msg.floor,
+        roll: msg.roll, ry: msg.ry ?? null, alive: msg.alive, floor: msg.floor,
         ping: getBestRouteInfo().ping
       };
     } else {
@@ -756,6 +757,9 @@
         gun: s.gun || 'hornet',
         skin: s.skin || 'rin_classic',
         roll: s.roll ?? -1,
+        rollYaw: typeof s.ry === 'number' ? s.ry : null,
+        _rollActive: (s.roll ?? -1) >= 0,
+        _dustPending: (s.roll ?? -1) >= 0,
         alive: s.alive !== false,
         floor: s.floor || 1,
         ping: typeof s.ping === 'number' ? s.ping : null,
@@ -775,7 +779,21 @@
       p.maxHp = s.maxHp ?? p.maxHp;
       p.gun = s.gun || p.gun;
       p.skin = s.skin || p.skin;
-      p.roll = s.roll ?? -1;
+      const inRoll = typeof s.roll === 'number' ? s.roll : -1;
+      if (inRoll >= 0) {
+        if (p.roll < 0 || inRoll + 0.35 < p.roll) {
+          p.roll = inRoll;
+          p._dustPending = true;
+        } else {
+          p.roll = Math.max(p.roll, inRoll);
+        }
+        p._rollActive = true;
+        if (typeof s.ry === 'number') p.rollYaw = s.ry;
+        else if (Math.hypot(p.vx, p.vz) > 0.5) p.rollYaw = Math.atan2(-p.vx, -p.vz);
+      } else {
+        p._rollActive = false;
+        if (p.roll < 0 || p.roll >= 0.85) p.roll = -1;
+      }
       p.alive = s.alive !== false;
       p.floor = s.floor || p.floor;
       if (typeof s.ping === 'number') p.ping = s.ping;
@@ -1572,10 +1590,18 @@
       respawnTimer = 0;
     }
 
+    const lpNow = lv.player;
+    const isRollingNow = !!(lpNow.alive && lpNow.rollU >= 0);
+    if (isRollingNow && !lastLocalRolling) sendAccum = SEND_INTERVAL;
+    lastLocalRolling = isRollingNow;
+
     sendAccum += dt;
     if (sendAccum >= SEND_INTERVAL) {
       sendAccum = 0;
       const p = lv.player;
+      const ry = isRollingNow && (p.dashX || p.dashZ)
+        ? Math.round(Math.atan2(-p.dashX, -p.dashZ) * 1000) / 1000
+        : null;
       sendGameMsg({
         type: 'state',
         x: Math.round(p.x * 1000) / 1000,
@@ -1585,6 +1611,7 @@
         hp: Math.round(p.hp), maxHp: Math.round(p.maxHp),
         gun: p.gun, skin: getMySkinId(),
         roll: p.alive ? (p.rollU >= 0 ? r2(p.rollU) : -1) : -1,
+        ry,
         alive: !!p.alive,
         floor: lv.depth || 1
       });
@@ -1615,7 +1642,17 @@
       const stepDist = Math.hypot(p.x - prevX, p.z - prevZ);
       const spd = dt > 0 ? stepDist / dt : 0;
       p.runK += (Math.min(1, spd / 5.5) - p.runK) * Math.min(1, dt * 10);
-      p.runPh = (p.runPh + stepDist * 0.65) % 1;
+      if (p.roll >= 0) {
+        if (p._dustPending) {
+          p._dustPending = false;
+          lv.fx?.dust?.(p.x, p.z, 4, 0.22, 1.6, -p.vx * 0.2, -p.vz * 0.2);
+          lv.sfx?.('roll', p.x, p.z, 0.55);
+        }
+        p.roll = Math.min(1, p.roll + dt / 0.36);
+        if (p.roll >= 1 && !p._rollActive) p.roll = -1;
+      } else {
+        p.runPh = (p.runPh + stepDist * 0.65) % 1;
+      }
     }
 
     while (pendingEvents.length) {
@@ -1709,7 +1746,8 @@
       if (p.floor !== myFloor) continue;
       const o = renderer.cast.take('rin');
       o.group.position.set(p.x, 0, p.z);
-      o.group.rotation.set(0, p.yaw + Math.PI, 0);
+      const faceYaw = (p.alive && p.roll >= 0 && typeof p.rollYaw === 'number') ? p.rollYaw : p.yaw;
+      o.group.rotation.set(0, faceYaw + Math.PI, 0);
       o.group.scale.setScalar(td?.modelScale || 1.25);
       o.paint.uniforms.uFlash.value = 0;
 
@@ -1727,9 +1765,20 @@
 
       const b = o.bone;
       if (!p.alive) {
-        if (b.hips) { b.hips.position.y = 0.25; b.hips.rotation.x = -1.35; }
+        if (td?.poseFallen) td.poseFallen(o, 1);
+        else if (b.hips) { b.hips.position.y = 0.25; b.hips.rotation.x = -1.35; }
       } else if (p.roll >= 0) {
-        if (b.hips) { b.hips.position.y = 0.72; b.hips.rotation.x = p.roll * Math.PI * 2; }
+        if (td?.poseRoll) {
+          const prevGun = td.gun;
+          const prevMuzzle = td.muzzle ? td.muzzle.clone() : null;
+          td.gun = p.gun || 'hornet';
+          td.poseRoll(o, Math.min(1, Math.max(0, p.roll)));
+          td.gun = prevGun;
+          if (prevMuzzle && td.muzzle) td.muzzle.copy(prevMuzzle);
+        } else if (b.hips) {
+          b.hips.position.y = 0.72;
+          b.hips.rotation.x = p.roll * Math.PI * 2;
+        }
       } else {
         const swing = Math.sin(p.runPh * Math.PI * 2) * 0.55 * p.runK;
         if (b.thigh_L) b.thigh_L.rotation.x = swing;
