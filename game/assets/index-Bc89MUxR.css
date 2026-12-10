@@ -175,7 +175,7 @@
 #coop-net-hud i{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
 
 /* VibeJam SDK Login & Championship Card */
-#vj-title-card{position:absolute;top:calc(62px + var(--st));right:calc(24px + var(--sr));z-index:5;width:min(272px,78vw);padding:10px 12px;background:rgba(5,14,18,.9);border:1px solid rgba(160,115,255,.55);border-left:3px solid #b46eff;font-family:var(--mono);display:flex;flex-direction:column;gap:7px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+#vj-title-card{position:absolute;top:calc(54px + var(--st));right:calc(24px + var(--sr));z-index:5;width:min(256px,74vw);padding:8px 10px;background:rgba(5,14,18,.9);border:1px solid rgba(160,115,255,.55);border-left:3px solid #b46eff;font-family:var(--mono);display:flex;flex-direction:column;gap:6px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
 #vj-title-card .vj-row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;letter-spacing:.14em}
 #vj-title-card .vj-mark{color:#d8b3ff;font-weight:700}
 #vj-title-card .vj-mark.on{color:#c8ff3d}

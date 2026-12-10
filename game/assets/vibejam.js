@@ -279,7 +279,6 @@
           <span class="vj-mark">◆ VIBEJAM</span>
           <span class="vj-id-pill">${pt ? 'CAMPEONATO' : 'TOURNAMENT'}</span>
         </div>
-        <div class="vj-meta">${pt ? 'Entre para contar tempo e salvar progresso' : 'Sign in to track time & cloud save'}</div>
         <div class="vj-actions">
           <button type="button" class="vj-btn primary" id="vj-login-btn">${pt ? 'ENTRAR COM VIBEJAM' : 'SIGN IN WITH VIBEJAM'}</button>
         </div>
