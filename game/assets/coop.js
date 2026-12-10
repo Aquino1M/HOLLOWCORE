@@ -84,6 +84,8 @@
   let BulletSlowFn = null;
   let nextNetId = 1;
   let nextPid = 1;
+  const SHARED_AMMO_KINDS = new Set(['ammoBullets', 'ammoShells', 'ammoCells']);
+  const grantedPids = new Set();
   let guestLockInfo = null;
   let guestBlitzLeft = -1;
   let applyingRemoteDamage = false;
@@ -1132,6 +1134,7 @@
     respawnTimer = 0;
     nextNetId = 1;
     nextPid = 1;
+    grantedPids.clear();
     if (!inCoopMatch || !lv) return;
 
     if (isHost()) {
@@ -1243,7 +1246,8 @@
   }
 
   function applyPickupToLocal(lv, pk) {
-    const e = lv.player, h = GunsTable;
+    const e = lv?.player, h = GunsTable;
+    if (!e || !e.alive) return false;
     const t = 1 + 0.5 * e.imp('scav');
     let r = false, snd = 'pick_ammo', txt = (PickupLabels && PickupLabels[pk.kind]) || pk.kind;
     const addAmmo = (k, amt, max) =>
@@ -1300,6 +1304,7 @@
   function notifyHostPickupTaken(lv, pk) {
     if (!isHost() || !pk) return;
     if (!pk._pid) pk._pid = nextPid++;
+    grantedPids.add(pk._pid);
     sendGameMsg({ type: 'pickup_granted', pid: pk._pid, by: myId, kind: pk.kind, floor: lv.depth || 1 });
   }
 
@@ -1563,16 +1568,22 @@
         if (ev.opt) lv.bullets.spawn(ev.x, ev.y, ev.z, ev.dx, lv.td && BulletSlowFn ? BulletSlowFn(ev.opt) : ev.opt);
       } else if (ev.type === 'claim_pickup' && isHost()) {
         const pk = lv.pickups.find((x) => x._pid === ev.pid && !x.taken);
-        if (pk) {
+        if (pk && !grantedPids.has(pk._pid)) {
           pk.taken = true;
+          grantedPids.add(pk._pid);
           if (pk.kind === 'keycard') { lv.keycard = true; lv.tryLift(); }
+          if (SHARED_AMMO_KINDS.has(pk.kind)) applyPickupToLocal(lv, pk);
           sendGameMsg({ type: 'pickup_granted', pid: pk._pid, by: ev.from, kind: pk.kind, floor: lv.depth || 1 });
         }
       } else if (ev.type === 'pickup_granted') {
+        if (ev.pid && grantedPids.has(ev.pid)) continue;
+        if (ev.pid) grantedPids.add(ev.pid);
         const pk = lv.pickups.find((x) => x._pid === ev.pid);
         if (pk) pk.taken = true;
         if (ev.kind === 'keycard') lv.keycard = true;
-        if (ev.by === myId && isGuest()) applyPickupToLocal(lv, pk || { kind: ev.kind });
+        if (isGuest() && (ev.by === myId || SHARED_AMMO_KINDS.has(ev.kind))) {
+          applyPickupToLocal(lv, pk || { kind: ev.kind });
+        }
       } else if (ev.type === 'prop_break') {
         if (lv.breakage && !lv.breakage.broken[ev.idx]) {
           applyingRemoteBreak = true;
