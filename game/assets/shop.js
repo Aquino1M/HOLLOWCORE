@@ -298,50 +298,57 @@
     }
   ];
 
-  function loadState() {
+  function normalizeState(raw) {
     const baseOwned = [...DEFAULT_SLOTS];
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (raw && typeof raw === 'object') {
-        const owned = Array.isArray(raw.owned)
-          ? raw.owned.filter((id) => ITEMS.some((i) => i.id === id))
-          : [];
-        for (const defId of baseOwned) {
-          if (!owned.includes(defId)) owned.push(defId);
-        }
-        let slots = [...DEFAULT_SLOTS];
-        if (Array.isArray(raw.slots) && raw.slots.length === MAX_SLOTS) {
-          slots = [null, null, null];
-          for (let i = 0; i < MAX_SLOTS; i++) {
-            const id = raw.slots[i];
-            if (id && owned.includes(id)) slots[i] = id;
-          }
-        }
-        const rawSkins = Array.isArray(raw.ownedSkins)
-          ? raw.ownedSkins.map((id) => (id === 'rin_aquino' ? 'rin_ninja' : id))
-          : [];
-        const ownedSkins = [...new Set(rawSkins.filter((id) => SKINS.some((s) => s.id === id)))];
-        if (!ownedSkins.includes('rin_classic')) ownedSkins.unshift('rin_classic');
-        const migratedActive = raw.activeSkin === 'rin_aquino' ? 'rin_ninja' : raw.activeSkin;
-        const activeSkin = ownedSkins.includes(migratedActive) ? migratedActive : 'rin_classic';
-        return {
-          credits: Number.isFinite(raw.credits) ? Math.max(0, Math.floor(raw.credits)) : 500,
-          bestScore: Number.isFinite(raw.bestScore) ? Math.max(0, Math.floor(raw.bestScore)) : 0,
-          owned,
-          slots,
-          ownedSkins,
-          activeSkin
-        };
+    if (raw && typeof raw === 'object') {
+      const owned = Array.isArray(raw.owned)
+        ? raw.owned.filter((id) => ITEMS.some((i) => i.id === id))
+        : [];
+      for (const defId of baseOwned) {
+        if (!owned.includes(defId)) owned.push(defId);
       }
-    } catch {}
+      let slots = [...DEFAULT_SLOTS];
+      if (Array.isArray(raw.slots) && raw.slots.length === MAX_SLOTS) {
+        slots = [null, null, null];
+        for (let i = 0; i < MAX_SLOTS; i++) {
+          const id = raw.slots[i];
+          if (id && owned.includes(id)) slots[i] = id;
+        }
+      }
+      const rawSkins = Array.isArray(raw.ownedSkins)
+        ? raw.ownedSkins.map((id) => (id === 'rin_aquino' ? 'rin_ninja' : id))
+        : [];
+      const ownedSkins = [...new Set(rawSkins.filter((id) => SKINS.some((s) => s.id === id)))];
+      if (!ownedSkins.includes('rin_classic')) ownedSkins.unshift('rin_classic');
+      const migratedActive = raw.activeSkin === 'rin_aquino' ? 'rin_ninja' : raw.activeSkin;
+      const activeSkin = ownedSkins.includes(migratedActive) ? migratedActive : 'rin_classic';
+      return {
+        credits: Number.isFinite(raw.credits) ? Math.max(0, Math.floor(raw.credits)) : 500,
+        bestScore: Number.isFinite(raw.bestScore) ? Math.max(0, Math.floor(raw.bestScore)) : 0,
+        owned,
+        slots,
+        ownedSkins,
+        activeSkin,
+        updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0
+      };
+    }
     return {
       credits: 500,
       bestScore: 0,
       owned: baseOwned,
       slots: [...DEFAULT_SLOTS],
       ownedSkins: ['rin_classic'],
-      activeSkin: 'rin_classic'
+      activeSkin: 'rin_classic',
+      updatedAt: 0
     };
+  }
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      return normalizeState(raw);
+    } catch {}
+    return normalizeState(null);
   }
 
   let state = loadState();
@@ -349,10 +356,39 @@
   let shopTab = 'powers';
   let selectedSlot = 0; // 0=Q, 1=E, 2=F
 
-  function saveState() {
+  function saveState(skipCloud) {
+    state.updatedAt = Date.now();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {}
+    if (!skipCloud) window.__HC_VJ?.syncCloudSave?.();
+  }
+
+  function exportSave() {
+    let coopName = '';
+    try { coopName = localStorage.getItem('hollowcore.coopName') || ''; } catch {}
+    return {
+      ...normalizeState(state),
+      coopName,
+      lang: window.__HC_I18N?.lang || 'pt'
+    };
+  }
+
+  function importSave(raw) {
+    if (!raw || typeof raw !== 'object') return false;
+    state = normalizeState(raw);
+    saveState(true);
+    if (raw.coopName && typeof raw.coopName === 'string') {
+      try { localStorage.setItem('hollowcore.coopName', raw.coopName.slice(0, 16)); } catch {}
+    }
+    applyPortraitSkin();
+    syncHudSkills();
+    refreshTitleMeta();
+    const shopEl = document.querySelector('#shop.on');
+    if (shopEl) renderShop(shopEl);
+    const invEl = document.querySelector('#inventory.on');
+    if (invEl) renderInventory(invEl);
+    return true;
   }
 
   function isPt() {
@@ -1208,6 +1244,8 @@
     buyOrEquipSkin,
     applyLoadout,
     recordRun,
+    exportSave,
+    importSave,
     refreshTitleMeta,
     renderShop,
     renderInventory

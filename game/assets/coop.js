@@ -122,6 +122,7 @@
     if (!clean) return;
     nickname = clean;
     try { localStorage.setItem(NAME_KEY, nickname); } catch {}
+    window.__HC_VJ?.syncCloudSave?.();
     if (lanConnected) lanSend({ type: 'profile', name: nickname, skin: getMySkinId() });
     if (sbRoomTopic) trackSbRoomPresence();
     if (currentRoom && activeTransport === 'supabase' && currentRoom.hostId === myId) trackSbLobbyRoom();

@@ -2,16 +2,21 @@
   'use strict';
 
   const VJ_STORAGE_KEY = 'hollowcore.vjGameId';
-  // Replace with your VibeJam game ID from vibejam.dev -> Meus jogos (e.g. 'vj_abc123...')
+  const VJ_OWNER_KEY = 'hollowcore.vjOwner';
   const DEFAULT_GAME_ID = 'vj_31c7fb264f5c';
+
+  const SB_URL = 'https://lamzmuqetigcjecikhpd.supabase.co';
+  const SB_KEY = 'sb_publishable_VYi35fw3P6etfRlWOogKtA_98vL_fW4';
 
   let gameId = loadGameId();
   let initialized = false;
   let player = null;
   let playtime = null;
   let currentScreen = 'boot';
-  let modalOpen = false;
   let lastLang = getLang();
+  let cloudStatus = ''; // '', 'loading', 'saving', 'synced', 'offline'
+  let syncTimer = null;
+  let cloudReadyForHandle = '';
 
   function getLang() {
     return (window.__HC_I18N?.lang || 'pt') === 'en' ? 'en' : 'pt';
@@ -46,6 +51,136 @@
     return true;
   }
 
+  // =========================================================================
+  // CLOUD SAVE PER VIBEJAM LOGIN (@handle) ON SUPABASE (sa-east-1)
+  // =========================================================================
+  async function fetchCloudSave(handle) {
+    const url = `${SB_URL}/rest/v1/hc_saves?vj_handle=eq.${encodeURIComponent(handle)}&select=save_data,updated_at&limit=1`;
+    const res = await fetch(url, {
+      headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
+      cache: 'no-store'
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length ? rows[0] : null;
+  }
+
+  async function pushCloudSave(handle, saveData) {
+    if (!handle || !saveData) return false;
+    const res = await fetch(`${SB_URL}/rest/v1/hc_saves?on_conflict=vj_handle`, {
+      method: 'POST',
+      headers: {
+        apikey: SB_KEY,
+        Authorization: `Bearer ${SB_KEY}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates'
+      },
+      body: JSON.stringify({
+        vj_handle: handle,
+        save_data: saveData,
+        updated_at: new Date().toISOString()
+      }),
+      keepalive: true
+    });
+    return res.ok;
+  }
+
+  function hasGuestProgress(local) {
+    if (!local) return false;
+    return (
+      (local.bestScore || 0) > 0 ||
+      (local.credits || 500) !== 500 ||
+      (local.owned?.length || 0) > 3 ||
+      (local.ownedSkins?.length || 0) > 1 ||
+      (local.activeSkin && local.activeSkin !== 'rin_classic')
+    );
+  }
+
+  function mergeSaves(cloud, local) {
+    const owned = [...new Set([...(cloud.owned || []), ...(local.owned || [])])];
+    const ownedSkins = [...new Set([...(cloud.ownedSkins || []), ...(local.ownedSkins || [])])];
+    return {
+      ...cloud,
+      credits: Math.max(cloud.credits ?? 500, local.credits ?? 500),
+      bestScore: Math.max(cloud.bestScore ?? 0, local.bestScore ?? 0),
+      owned,
+      ownedSkins,
+      slots: Array.isArray(cloud.slots) && cloud.slots.length === 3 ? cloud.slots : local.slots,
+      activeSkin: cloud.activeSkin && cloud.activeSkin !== 'rin_classic' ? cloud.activeSkin : local.activeSkin,
+      coopName: cloud.coopName || local.coopName,
+      lang: cloud.lang || local.lang,
+      updatedAt: Date.now()
+    };
+  }
+
+  async function syncOnLogin(handle) {
+    if (!handle) return;
+    const shop = window.__HC_SHOP;
+    if (!shop?.exportSave || !shop?.importSave) return;
+
+    cloudStatus = 'loading';
+    renderWidget();
+
+    try {
+      const prevOwner = (() => { try { return localStorage.getItem(VJ_OWNER_KEY) || ''; } catch { return ''; } })();
+      const local = shop.exportSave();
+      const row = await fetchCloudSave(handle);
+
+      if (row && row.save_data) {
+        const cloudTs = Date.parse(row.updated_at || '') || row.save_data.updatedAt || 0;
+        if (prevOwner === handle && (local.updatedAt || 0) > cloudTs) {
+          await pushCloudSave(handle, local);
+        } else if (!prevOwner && hasGuestProgress(local)) {
+          const merged = mergeSaves(row.save_data, local);
+          shop.importSave(merged);
+          await pushCloudSave(handle, shop.exportSave());
+        } else {
+          shop.importSave(row.save_data);
+        }
+      } else {
+        await pushCloudSave(handle, local);
+      }
+
+      try {
+        localStorage.setItem(VJ_OWNER_KEY, handle);
+        const curName = localStorage.getItem('hollowcore.coopName') || '';
+        if (!curName || /^OPERATIVO-\d+$/i.test(curName)) {
+          localStorage.setItem('hollowcore.coopName', String(handle).toUpperCase().slice(0, 16));
+        }
+      } catch {}
+
+      cloudReadyForHandle = handle;
+      cloudStatus = 'synced';
+    } catch (e) {
+      console.warn('[VibeJam] Cloud save sync error:', e);
+      cloudReadyForHandle = handle;
+      cloudStatus = 'offline';
+    }
+    renderWidget();
+  }
+
+  function syncCloudSave() {
+    const handle = player?.handle;
+    if (!handle || cloudReadyForHandle !== handle) return;
+    const shop = window.__HC_SHOP;
+    if (!shop?.exportSave) return;
+
+    if (syncTimer) clearTimeout(syncTimer);
+    cloudStatus = 'saving';
+    if (currentScreen === 'title') renderWidget();
+
+    syncTimer = setTimeout(async () => {
+      syncTimer = null;
+      try {
+        const ok = await pushCloudSave(handle, shop.exportSave());
+        cloudStatus = ok ? 'synced' : 'offline';
+      } catch {
+        cloudStatus = 'offline';
+      }
+      if (currentScreen === 'title') renderWidget();
+    }, 350);
+  }
+
   function initSdkIfReady() {
     const vj = window.VibeJam;
     if (!vj || !gameId) return false;
@@ -54,19 +189,18 @@
       vj.init({
         game: gameId,
         position: 'bottom-right',
-        badge: currentScreen !== null && currentScreen !== 'play',
+        badge: currentScreen !== null && currentScreen !== 'play' && currentScreen !== 'loading',
         lang: getLang()
       });
       vj.onAuth((p) => {
+        const prevH = player?.handle || '';
         player = p || null;
         if (p && p.handle) {
-          // Sync VibeJam handle into Co-op default nickname if user hasn't customized one
-          try {
-            const cur = localStorage.getItem('hollowcore.coopName');
-            if (!cur || /^OPERATIVO-\d+$/i.test(cur)) {
-              localStorage.setItem('hollowcore.coopName', String(p.handle).toUpperCase().slice(0, 16));
-            }
-          } catch {}
+          if (prevH !== p.handle) syncOnLogin(p.handle);
+        } else {
+          cloudReadyForHandle = '';
+          cloudStatus = '';
+          try { localStorage.removeItem(VJ_OWNER_KEY); } catch {}
         }
         renderWidget();
       });
@@ -99,59 +233,6 @@
       titleEl.appendChild(box);
     }
     return box;
-  }
-
-  function openIdModal() {
-    modalOpen = true;
-    const pt = getLang() === 'pt';
-    let ov = document.getElementById('vj-modal');
-    if (!ov) {
-      ov = document.createElement('div');
-      ov.id = 'vj-modal';
-      document.body.appendChild(ov);
-    }
-    ov.innerHTML = `
-      <div class="vj-dialog">
-        <div class="vj-dlg-head">
-          <span>VIBEJAM SDK · ${pt ? 'CONECTAR CAMPEONATO' : 'CHAMPIONSHIP CONNECT'}</span>
-          <button type="button" class="vj-close" id="vj-m-close">×</button>
-        </div>
-        <p class="vj-dlg-desc">${pt
-          ? 'Cole o <b>ID do jogo (vj_...)</b> obtido em <b>vibejam.dev → Meus jogos</b> para ativar o login e a contagem de tempo oficial.'
-          : 'Paste the <b>Game ID (vj_...)</b> from <b>vibejam.dev → My games</b> to enable VibeJam login and official playtime tracking.'}</p>
-        <input type="text" class="coop-input" id="vj-id-in" value="${gameId}" placeholder="vj_xxxxxxxxxxxx" maxlength="64">
-        <div class="vj-dlg-err" id="vj-id-err"></div>
-        <div class="vj-dlg-actions">
-          <button type="button" class="shop-btn eq" id="vj-id-save">${pt ? 'SALVAR E CONECTAR' : 'SAVE & CONNECT'}</button>
-          <button type="button" class="shop-btn" id="vj-id-cancel">${pt ? 'CANCELAR' : 'CANCEL'}</button>
-        </div>
-      </div>
-    `;
-    ov.classList.add('on');
-    const inp = ov.querySelector('#vj-id-in');
-    const err = ov.querySelector('#vj-id-err');
-    inp?.focus();
-    inp?.addEventListener('keydown', (e) => e.stopPropagation());
-    ov.querySelector('#vj-m-close')?.addEventListener('click', (e) => { e.stopPropagation(); closeIdModal(); });
-    ov.querySelector('#vj-id-cancel')?.addEventListener('click', (e) => { e.stopPropagation(); closeIdModal(); });
-    ov.querySelector('#vj-id-save')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const val = inp?.value || '';
-      if (!saveGameId(val)) {
-        if (err) err.textContent = pt ? 'ID inválido. Deve começar com vj_ (ex: vj_abc123).' : 'Invalid ID. Must start with vj_ (e.g. vj_abc123).';
-        return;
-      }
-      closeIdModal();
-      initialized = false;
-      initSdkIfReady();
-      renderWidget();
-    });
-  }
-
-  function closeIdModal() {
-    modalOpen = false;
-    const ov = document.getElementById('vj-modal');
-    if (ov) ov.classList.remove('on');
   }
 
   function syncEndScreenReviewButton(screenName) {
@@ -192,42 +273,21 @@
 
     initSdkIfReady();
 
-    if (!gameId) {
-      box.innerHTML = `
-        <div class="vj-row">
-          <span class="vj-mark">◆ VIBEJAM</span>
-          <span class="vj-tag-wait">${pt ? 'SDK PRONTO · FALTA ID' : 'SDK READY · SET ID'}</span>
-        </div>
-        <div class="vj-actions">
-          <button type="button" class="vj-btn" id="vj-cfg-btn">${pt ? 'CONFIGURAR ID (vj_...)' : 'SET GAME ID (vj_...)'}</button>
-        </div>
-      `;
-      box.querySelector('#vj-cfg-btn')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openIdModal();
-      });
-      return;
-    }
-
     if (!player) {
       box.innerHTML = `
         <div class="vj-row">
           <span class="vj-mark">◆ VIBEJAM</span>
-          <span class="vj-id-pill">${gameId}</span>
+          <span class="vj-id-pill">${pt ? 'CAMPEONATO' : 'TOURNAMENT'}</span>
         </div>
+        <div class="vj-meta">${pt ? 'Entre para contar tempo e salvar progresso' : 'Sign in to track time & cloud save'}</div>
         <div class="vj-actions">
           <button type="button" class="vj-btn primary" id="vj-login-btn">${pt ? 'ENTRAR COM VIBEJAM' : 'SIGN IN WITH VIBEJAM'}</button>
-          <button type="button" class="vj-btn icon" id="vj-cfg-btn" title="${pt ? 'Alterar ID VibeJam' : 'Change VibeJam ID'}">⚙</button>
         </div>
       `;
       box.querySelector('#vj-login-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
         if (!initSdkIfReady()) return;
         window.VibeJam?.login();
-      });
-      box.querySelector('#vj-cfg-btn')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openIdModal();
       });
       return;
     }
@@ -239,6 +299,14 @@
     const minReq = Math.ceil(req / 60);
     const canRev = !!(playtime && playtime.unlocked && playtime.canReview);
 
+    const saveTxt = cloudStatus === 'loading'
+      ? (pt ? '☁ CARREGANDO SAVE...' : '☁ LOADING SAVE...')
+      : cloudStatus === 'saving'
+        ? (pt ? '☁ SALVANDO NA NUVEM...' : '☁ SAVING TO CLOUD...')
+        : cloudStatus === 'synced'
+          ? (pt ? '☁ SAVE NA NUVEM ATIVO' : '☁ CLOUD SAVE SYNCED')
+          : '';
+
     box.innerHTML = `
       <div class="vj-row">
         <span class="vj-mark on">● @${player.handle}</span>
@@ -246,6 +314,7 @@
       </div>
       <div class="vj-prog-bar"><i style="width:${pct}%"></i></div>
       <div class="vj-meta">${minDone}/${minReq} MIN · ${playtime?.reviewed ? (pt ? 'AVALIADO ✓' : 'REVIEWED ✓') : canRev ? (pt ? 'AVALIAÇÃO LIBERADA!' : 'REVIEW READY!') : (pt ? 'CONTANDO TEMPO' : 'TRACKING TIME')}</div>
+      ${saveTxt ? `<div class="vj-save-pill">${saveTxt}</div>` : ''}
       <div class="vj-actions">
         ${canRev ? `<button type="button" class="vj-btn primary" id="vj-rev-btn">${playtime.reviewed ? (pt ? 'EDITAR AVALIAÇÃO' : 'EDIT REVIEW') : (pt ? '★ AVALIAR' : '★ REVIEW')}</button>` : ''}
         <button type="button" class="vj-btn" id="vj-logout-btn">${pt ? 'SAIR' : 'LOGOUT'}</button>
@@ -260,6 +329,9 @@
       window.VibeJam?.logout();
       player = null;
       playtime = null;
+      cloudReadyForHandle = '';
+      cloudStatus = '';
+      try { localStorage.removeItem(VJ_OWNER_KEY); } catch {}
       renderWidget();
     });
   }
@@ -268,7 +340,6 @@
     currentScreen = screenName;
     initSdkIfReady();
     if (window.VibeJam && initialized) {
-      // Keep bottom-right HUD unobstructed during active combat while heartbeats keep ticking in background
       const showCorner = screenName !== null && screenName !== 'play' && screenName !== 'loading';
       window.VibeJam.showBadge(showCorner);
     }
@@ -296,7 +367,9 @@
     getGameId: () => gameId,
     getPlayer: () => player,
     getPlaytime: () => playtime,
-    openConfig: openIdModal,
+    syncCloudSave,
+    _syncOnLogin: syncOnLogin,
+    _mergeSaves: mergeSaves,
     login: () => window.VibeJam?.login(),
     openReview: () => window.VibeJam?.openReview(),
     renderWidget

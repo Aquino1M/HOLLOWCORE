@@ -183,6 +183,7 @@
 #vj-title-card .vj-prog-bar{height:4px;background:rgba(255,255,255,.12);overflow:hidden}
 #vj-title-card .vj-prog-bar i{display:block;height:100%;background:linear-gradient(90deg,#9b6bff,#c8ff3d)}
 #vj-title-card .vj-meta{font-size:10px;letter-spacing:.12em;color:#cde7dc}
+#vj-title-card .vj-save-pill{font-size:10px;letter-spacing:.12em;color:#9dffd0;padding:3px 7px;background:rgba(134,255,190,.09);border:1px solid rgba(134,255,190,.35);text-align:center}
 #vj-title-card .vj-actions{display:flex;gap:6px}
 #vj-title-card .vj-btn{flex:1;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.14em;padding:7px 10px;border:1px solid rgba(180,110,255,.65);background:rgba(130,70,240,.16);color:#f3e8ff;cursor:pointer;text-transform:uppercase;transition:all .15s}
 #vj-title-card .vj-btn:hover{background:#b46eff;color:#0b0416}
