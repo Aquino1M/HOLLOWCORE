@@ -1,22 +1,37 @@
 (function () {
   'use strict';
 
-  const MAX_WALL_MARKS = 260;
-  const MAX_FLOOR_MARKS = 72;
+  const MAX_WALL_MARKS = 120;
+  const MAX_FLOOR_MARKS = 28;
 
   let T = null;       // { Group, Mesh, Plane, Box, Ico, Geo, Attr, Mat, Texture, Vec3, Quat }
   let vfxRoot = null; // Group added to q0.floorObjs (auto-cleared on floor change)
+  let warmGroup = null;
   let wallH = 3.0;
   let texCache = null;
   let geoCache = null;
+  let wallMatCache = null;
+  let warmSampleMats = null;
+  const floorMatCache = new Map();
 
   const wallMarks = [];
   let wallCursor = 0;
   const floorMarks = [];
   let floorCursor = 0;
   const activeFx = [];
+  let frameParity = 0;
 
-  // Create a 128x128 procedural CanvasTexture helper
+  // Safe raycast wrapper: Nd.ray requires a mutable 8th hitOut object
+  function safeRay(lv, x, y, z, dx, dy, dz, maxDist) {
+    if (!lv?.level?.ray) return null;
+    try {
+      return lv.level.ray(x, y, z, dx, dy, dz, maxDist, {});
+    } catch {
+      return null;
+    }
+  }
+
+  // Create a 128x128 procedural CanvasTexture without mipmap upload stalls
   function makeTex(TextureCtor, size, drawFn) {
     const c = document.createElement('canvas');
     c.width = size;
@@ -24,6 +39,9 @@
     const g = c.getContext('2d');
     drawFn(g, size);
     const tx = new TextureCtor(c);
+    tx.generateMipmaps = false;
+    tx.minFilter = 1006; // LinearFilter
+    tx.magFilter = 1006;
     tx.needsUpdate = true;
     return tx;
   }
@@ -43,7 +61,6 @@
       g.fillStyle = soot;
       g.fillRect(0, 0, S, S);
 
-      // Radial cracks
       g.strokeStyle = 'rgba(10, 12, 12, 0.82)';
       for (let i = 0; i < 7; i++) {
         const a = (i / 7) * Math.PI * 2 + (i % 2 ? 0.18 : -0.14);
@@ -56,7 +73,6 @@
         g.stroke();
       }
 
-      // Bright chipped concrete rim + deep dark core
       g.strokeStyle = 'rgba(215, 225, 220, 0.42)';
       g.lineWidth = 2.2;
       g.beginPath();
@@ -169,7 +185,49 @@
     texCache = { bullet, scorch, frost, glow, ring, seal };
   }
 
-  // Build custom tapered 3D spike/crystal BufferGeometry pointing along +Y (base at y=0, tip at y=1)
+  function ensureSharedWallMats() {
+    if (wallMatCache || !T || !texCache) return;
+    const mk = (map) => new T.Mat({
+      map,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -8,
+      fog: false,
+      side: 2
+    });
+    wallMatCache = {
+      bullet: mk(texCache.bullet),
+      scorch: mk(texCache.scorch),
+      frost: mk(texCache.frost)
+    };
+  }
+
+  function getFloorMarkMat(kind, colorHex, additive) {
+    const key = `${kind}:${colorHex}:${additive ? 1 : 0}`;
+    let mat = floorMatCache.get(key);
+    if (!mat) {
+      mat = new T.Mat({
+        map: texCache[kind] || texCache.scorch,
+        color: colorHex,
+        transparent: true,
+        opacity: additive ? 0.78 : 0.88,
+        blending: additive ? 2 : 1,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -6,
+        fog: false,
+        side: 2
+      });
+      floorMatCache.set(key, mat);
+    }
+    return mat;
+  }
+
   function buildSpikeGeo(sides, radius, height, irregular) {
     const pos = [];
     for (let i = 0; i < sides; i++) {
@@ -187,13 +245,10 @@
     return geo;
   }
 
-  // Build sleek twin-edged Spirit Blade pointing along +Z (len = 1.0)
   function buildBladeGeo() {
     const pos = [
-      // Top bevels
       0, 0.035, 0.52, -0.09, 0, 0.14, 0, 0, -0.46,
       0, 0.035, 0.52, 0, 0, -0.46, 0.09, 0, 0.14,
-      // Bottom bevels
       0, -0.035, 0.52, 0, 0, -0.46, -0.09, 0, 0.14,
       0, -0.035, 0.52, 0.09, 0, 0.14, 0, 0, -0.46
     ];
@@ -203,7 +258,6 @@
     return geo;
   }
 
-  // Build tapered open flame pillar column along +Y (y=0..1)
   function buildPillarGeo(sides) {
     const pos = [];
     for (let i = 0; i < sides; i++) {
@@ -234,14 +288,67 @@
     };
   }
 
-  function disposeObj(obj) {
+  function makeGlowMat(r, g, b, texName, opacity = 0.9, additive = true) {
+    const mat = new T.Mat({
+      map: texName ? texCache[texName] : null,
+      color: 0xffffff,
+      transparent: true,
+      opacity,
+      blending: additive ? 2 : 1,
+      depthWrite: false,
+      fog: false,
+      side: 2
+    });
+    mat.color.setRGB(r, g, b);
+    return mat;
+  }
+
+  function disposeObj(obj, uniqueMats) {
     if (!obj) return;
     if (obj.parent) obj.parent.remove(obj);
-    if (obj.traverse) {
-      obj.traverse((c) => {
-        if (c.material && typeof c.material.dispose === 'function') c.material.dispose();
-      });
+    if (uniqueMats) {
+      for (const m of uniqueMats) m?.dispose?.();
     }
+  }
+
+  // Create tiny off-camera warm-up meshes covering every VFX shader + texture variant
+  function buildWarmGroup() {
+    if (!T || !texCache || !geoCache || !wallMatCache) return null;
+    if (!warmSampleMats) {
+      warmSampleMats = {
+        glow: makeGlowMat(1, 1, 1, 'glow', 0.1, true),
+        ring: makeGlowMat(1, 1, 1, 'ring', 0.1, true),
+        seal: makeGlowMat(1, 1, 1, 'seal', 0.1, true),
+        addNoMap: makeGlowMat(1, 1, 1, null, 0.1, true),
+        solidNoMap: new T.Mat({ color: 0x3b3532, transparent: true, opacity: 0.96, fog: false, side: 2 })
+      };
+    }
+    const g = new T.Group();
+    const samples = [
+      [geoCache.plane, wallMatCache.bullet],
+      [geoCache.plane, wallMatCache.scorch],
+      [geoCache.plane, wallMatCache.frost],
+      [geoCache.plane, warmSampleMats.glow],
+      [geoCache.plane, warmSampleMats.ring],
+      [geoCache.plane, warmSampleMats.seal],
+      [geoCache.iceLance, warmSampleMats.addNoMap],
+      [geoCache.rockSpike, warmSampleMats.solidNoMap]
+    ];
+    for (const [geo, mat] of samples) {
+      const m = new T.Mesh(geo, mat);
+      m.position.set(0, -50, 0);
+      m.scale.setScalar(0.01);
+      m.frustumCulled = false;
+      g.add(m);
+    }
+    return g;
+  }
+
+  function clearWarm() {
+    if (!warmGroup) return;
+    // Keep warmSampleMats un-disposed so Three.js never evicts/deletes compiled WebGLPrograms between casts
+    warmGroup.parent?.remove(warmGroup);
+    warmGroup = null;
   }
 
   // Called once per floor inside T0.setFloor so VFX Group is owned by floorObjs
@@ -251,24 +358,28 @@
     wallH = wh || 3.0;
     ensureTextures();
     ensureGeos();
+    ensureSharedWallMats();
 
-    // Clear previous pools & active spells safely
-    for (const m of wallMarks) { if (m.material) m.material.dispose(); }
+    // Clear previous pools & active spells safely (shared mats stay cached!)
     wallMarks.length = 0;
     wallCursor = 0;
-    for (const m of floorMarks) { if (m.material) m.material.dispose(); }
     floorMarks.length = 0;
     floorCursor = 0;
-    for (const fx of activeFx) fx.cleanup?.();
+    for (const fx of activeFx) {
+      try { fx.cleanup?.(); } catch {}
+    }
     activeFx.length = 0;
+    clearWarm();
 
     vfxRoot = new T.Group();
+    warmGroup = buildWarmGroup();
+    if (warmGroup) vfxRoot.add(warmGroup);
     return vfxRoot;
   }
 
   // Leave persistent bullet holes or scorch/frost craters on walls, doors, crates, and floors
   function addWallMark(x, y, z, nx, ny, nz, kind = 'bullet', scale = 1) {
-    if (!vfxRoot || !T || !texCache || !geoCache) return;
+    if (!vfxRoot || !T || !texCache || !geoCache || !wallMatCache) return;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
 
     let l = Math.hypot(nx || 0, ny || 0, nz || 0);
@@ -276,25 +387,14 @@
     if (l < 1e-4) { dx = 0; dy = 0; dz = 1; l = 1; }
     dx /= l; dy /= l; dz /= l;
 
-    // Avoid floating past top/bottom edge of vertical walls
     if (Math.abs(dy) < 0.3) {
       y = Math.max(0.18, Math.min(wallH - 0.18, y));
     }
 
+    const wantMat = wallMatCache[kind] || wallMatCache.bullet;
     let mesh;
     if (wallMarks.length < MAX_WALL_MARKS) {
-      const mat = new T.Mat({
-        map: texCache[kind] || texCache.bullet,
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -8,
-        side: 2
-      });
-      mesh = new T.Mesh(geoCache.plane, mat);
+      mesh = new T.Mesh(geoCache.plane, wantMat);
       mesh.renderOrder = 2;
       mesh.frustumCulled = false;
       vfxRoot.add(mesh);
@@ -302,11 +402,7 @@
     } else {
       mesh = wallMarks[wallCursor % MAX_WALL_MARKS];
       wallCursor++;
-      const wantMap = texCache[kind] || texCache.bullet;
-      if (mesh.material.map !== wantMap) {
-        mesh.material.map = wantMap;
-        mesh.material.needsUpdate = true;
-      }
+      if (mesh.material !== wantMat) mesh.material = wantMat;
     }
 
     const sz = (kind === 'scorch' ? 0.65 : kind === 'frost' ? 0.85 : 0.23) * scale * (0.85 + Math.random() * 0.32);
@@ -323,20 +419,9 @@
   // Place persistent or temporary flat decals (frost rime, magma scorch, rune circles) on floor
   function addFloorMark(x, z, kind = 'scorch', radius = 1.6, colorHex = 0xffffff, additive = false) {
     if (!vfxRoot || !T || !texCache || !geoCache) return;
+    const mat = getFloorMarkMat(kind, colorHex, additive);
     let mesh;
     if (floorMarks.length < MAX_FLOOR_MARKS) {
-      const mat = new T.Mat({
-        map: texCache[kind] || texCache.scorch,
-        color: colorHex,
-        transparent: true,
-        opacity: additive ? 0.78 : 0.88,
-        blending: additive ? 2 : 1,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -6,
-        side: 2
-      });
       mesh = new T.Mesh(geoCache.plane, mat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.renderOrder = 2;
@@ -346,34 +431,16 @@
     } else {
       mesh = floorMarks[floorCursor % MAX_FLOOR_MARKS];
       floorCursor++;
-      mesh.material.map = texCache[kind] || texCache.scorch;
-      mesh.material.color.setHex(colorHex);
-      mesh.material.blending = additive ? 2 : 1;
-      mesh.material.opacity = additive ? 0.78 : 0.88;
-      mesh.material.needsUpdate = true;
+      if (mesh.material !== mat) mesh.material = mat;
     }
     const d = radius * 2;
     mesh.scale.set(d, d, 1);
-    mesh.position.set(x, 0.03 + (floorMarks.length % 7) * 0.002, z);
+    mesh.position.set(x, 0.03 + (floorCursor % 7) * 0.002, z);
     mesh.rotation.z = Math.random() * Math.PI * 2;
     return mesh;
   }
 
-  function makeGlowMat(r, g, b, texName, opacity = 0.9, additive = true) {
-    const mat = new T.Mat({
-      map: texName ? texCache[texName] : null,
-      color: 0xffffff,
-      transparent: true,
-      opacity,
-      blending: additive ? 2 : 1,
-      depthWrite: false,
-      side: 2
-    });
-    mat.color.setRGB(r, g, b);
-    return mat;
-  }
-
-  // Spawn an expanding glowing shockwave ring + center flash on floor
+  // Spawn an expanding glowing shockwave ring on floor
   function spawnShockRing(x, y, z, maxR, r, g, b, dur = 0.42) {
     if (!vfxRoot || !T || !texCache || !geoCache) return;
     const mat = makeGlowMat(r, g, b, 'ring', 0.95, true);
@@ -394,7 +461,7 @@
         mat.opacity = 0.95 * (1 - k * k);
         return t < dur;
       },
-      cleanup() { disposeObj(mesh); }
+      cleanup() { disposeObj(mesh, [mat]); }
     });
   }
 
@@ -423,9 +490,9 @@
 
     [sealMesh, outerMesh, innerMesh].forEach((m) => { m.frustumCulled = false; vfxRoot.add(m); });
 
-    lv.fx.flash?.(x, 1.2, z, 2.2, 0.85, 0.22, 7.5, 0.45);
-    lv.fx.sparks?.(x, 0.5, z, 0, 1, 0, 14, 7.5, 1.3, [2.0, 1.0, 0.25]);
-    lv.sfx?.('explode_small', x, z, 0.85);
+    lv.fx.flash?.(x, 1.2, z, 2.2, 0.85, 0.22, 6.5, 0.4);
+    lv.fx.sparks?.(x, 0.5, z, 0, 1, 0, 10, 7.0, 1.2, [2.0, 1.0, 0.25]);
+    lv.sfxGap?.('explode_small', x, z, 0.8, 0.06);
 
     if (applyHit) {
       lv.breakage?.blast(x, 0.6, z, radius, 95, 5);
@@ -439,13 +506,13 @@
     }
 
     let t = 0;
-    const dur = 1.05;
+    const dur = 1.0;
     activeFx.push({
       update(dt) {
         t += dt;
         const rise = Math.min(1, t / 0.16);
-        const fade = t > 0.55 ? Math.max(0, 1 - (t - 0.55) / (dur - 0.55)) : 1;
-        const h = (3.4 * (1 - (1 - rise) ** 3)) * (0.85 + 0.15 * Math.sin(t * 28));
+        const fade = t > 0.52 ? Math.max(0, 1 - (t - 0.52) / (dur - 0.52)) : 1;
+        const h = (3.3 * (1 - (1 - rise) ** 3)) * (0.85 + 0.15 * Math.sin(t * 28));
         const w = radius * 0.72 * fade;
         outerMesh.scale.set(w, h, w);
         outerMesh.rotation.y += dt * 4.5;
@@ -455,9 +522,9 @@
         innerMat.opacity = 0.9 * fade;
         sealMesh.rotation.z += dt * 1.4;
         sealMat.opacity = 0.9 * fade;
-        if (t < 0.7 && Math.random() < dt * 18) {
-          lv.fx.puff?.(0, x + (Math.random() - 0.5) * 0.6, 0.3 + Math.random() * 1.6, z + (Math.random() - 0.5) * 0.6, {
-            vy: 3.4, size: 0.22, grow: 0.45, life: 0.32, heat: 0.95, drag: 2
+        if (t < 0.65 && Math.random() < dt * 10) {
+          lv.fx.puff?.(0, x + (Math.random() - 0.5) * 0.5, 0.3 + Math.random() * 1.4, z + (Math.random() - 0.5) * 0.5, {
+            vy: 3.2, size: 0.22, grow: 0.42, life: 0.3, heat: 0.95, drag: 2
           });
         }
         return t < dur;
@@ -465,7 +532,7 @@
       cleanup() {
         disposeObj(sealMesh);
         disposeObj(outerMesh);
-        disposeObj(innerMesh);
+        disposeObj(innerMesh, [sealMat, outerMat, innerMat]);
       }
     });
   }
@@ -488,9 +555,9 @@
   function scorchNearbyWall(lv, x, y, z, kind = 'scorch') {
     if (!lv?.level?.ray) return;
     for (const [rx, rz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const m = lv.level.ray(x, y, z, rx, 0, rz, 1.85);
+      const m = safeRay(lv, x, y, z, rx, 0, rz, 1.85);
       if (m && m.what !== 'none' && m.t < 1.85) {
-        addWallMark(m.x, y, m.z, m.nx, m.ny, m.nz, kind, 1.35);
+        addWallMark(m.x, y, m.z, m.nx, m.ny, m.nz, kind, 1.3);
       }
     }
   }
@@ -504,7 +571,7 @@
     const dmg = 65 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const hit = doDmg ? makeDamageFn(lv) : null;
 
-    addFloorMark(sx, sz, 'frost', rad * 0.55, 0xd8faff, false);
+    addFloorMark(sx, sz, 'frost', rad * 0.52, 0xd8faff, false);
     spawnShockRing(sx, 0.08, sz, rad * 0.95, 0.55, 1.9, 2.5, 0.5);
     lv.fx.flash?.(sx, 1.0, sz, 0.45, 1.6, 2.2, 8, 0.42);
     lv.fx.glitch?.(sx, sz, 2.1, [0.45, 1.45, 2.0], 0.5);
@@ -517,34 +584,36 @@
     if (hit) {
       for (const f of targets) {
         const dx = f.x - sx, dz = f.z - sz, d = Math.hypot(dx, dz) || 1;
-        lv.fx.sparks?.(f.x, f.cy, f.z, 0, 1, 0, 10, 6, 1.1, [0.6, 1.8, 2.3]);
+        lv.fx.sparks?.(f.x, f.cy, f.z, 0, 1, 0, 8, 6, 1.1, [0.6, 1.8, 2.3]);
         hit(f, dmg, dx / d, dz / d, 3.2 * mult);
-        if (f.alive) lv.fx.crawl?.(f.x, Math.max(0, f.cy - f.def.half), f.z, f.radius * 1.15, f.def.half * 2, 1.8, f);
+        if (f.alive && f.def) lv.fx.crawl?.(f.x, Math.max(0, f.cy - f.def.half), f.z, f.radius * 1.15, f.def.half * 2, 1.8, f);
       }
     }
 
     if (!vfxRoot || !T || !geoCache) return;
 
-    // 10 radial lances around Rin + up to 5 lances impaling nearby foes
     const lances = [];
-    const ringN = slotIdx === 2 ? 14 : 10;
+    const ringN = slotIdx === 2 ? 8 : 6;
     for (let i = 0; i < ringN; i++) {
       const a = yaw + (i / ringN) * Math.PI * 2 + (Math.random() - 0.5) * 0.14;
       const dist = 1.6 + (i % 2) * 1.45;
       const lx = sx - Math.sin(a) * dist;
       const lz = sz - Math.cos(a) * dist;
       if (lv.level && !lv.level.free(lx, lz, 0.25)) continue;
-      lances.push({ x: lx, z: lz, ax: -Math.cos(a) * 0.45, az: Math.sin(a) * 0.45, delay: (i % 3) * 0.04, scale: 0.95 + (i % 2) * 0.35 });
+      lances.push({ x: lx, z: lz, ax: -Math.cos(a) * 0.45, az: Math.sin(a) * 0.45, delay: (i % 3) * 0.04, scale: 1.08 + (i % 2) * 0.35 });
     }
-    for (let i = 0; i < Math.min(5, targets.length); i++) {
+    for (let i = 0; i < Math.min(3, targets.length); i++) {
       const f = targets[i];
-      lances.push({ x: f.x, z: f.z, ax: (Math.random() - 0.5) * 0.35, az: (Math.random() - 0.5) * 0.35, delay: 0.05 + i * 0.035, scale: 1.25 });
+      lances.push({ x: f.x, z: f.z, ax: (Math.random() - 0.5) * 0.35, az: (Math.random() - 0.5) * 0.35, delay: 0.05 + i * 0.035, scale: 1.35 });
     }
+    if (!lances.length) return;
+
+    // Share 2 materials across all lances in this cast
+    const shellMat = makeGlowMat(0.45, 1.55, 2.2, null, 0.78, true);
+    const coreMat = makeGlowMat(1.8, 2.4, 2.6, null, 0.95, true);
 
     const meshes = lances.map((cfg) => {
       const grp = new T.Group();
-      const shellMat = makeGlowMat(0.45, 1.55, 2.2, null, 0.78, true);
-      const coreMat = makeGlowMat(1.8, 2.4, 2.6, null, 0.95, true);
       const shell = new T.Mesh(geoCache.iceLance, shellMat);
       const core = new T.Mesh(geoCache.iceLance, coreMat);
       core.scale.set(0.5, 0.88, 0.5);
@@ -555,33 +624,35 @@
       grp.rotation.set(cfg.ax, Math.random() * 6.28, cfg.az);
       grp.scale.setScalar(0.001);
       vfxRoot.add(grp);
-      return { grp, shellMat, coreMat, cfg, burst: false };
+      return { grp, cfg, burst: false };
     });
 
     let t = 0;
-    const dur = 1.35;
+    const dur = 1.3;
     activeFx.push({
       update(dt) {
         t += dt;
+        const gFade = t > 0.72 ? Math.max(0, 1 - (t - 0.72) / (dur - 0.72)) : 1;
+        shellMat.opacity = 0.78 * gFade;
+        coreMat.opacity = 0.95 * gFade;
         for (const it of meshes) {
           const lt = t - it.cfg.delay;
           if (lt <= 0) continue;
           if (!it.burst) {
             it.burst = true;
-            lv.fx.puff?.(1, it.cfg.x, 0.35, it.cfg.z, { size: 0.32, grow: 0.9, life: 0.5, r: 0.55, g: 0.88, b: 1.0 });
+            lv.fx.puff?.(1, it.cfg.x, 0.35, it.cfg.z, { size: 0.3, grow: 0.85, life: 0.45, r: 0.55, g: 0.88, b: 1.0 });
           }
           const pop = Math.min(1, lt / 0.09);
-          const fade = lt > 0.75 ? Math.max(0, 1 - (lt - 0.75) / 0.6) : 1;
-          const s = it.cfg.scale * (1 - (1 - pop) ** 3) * (0.4 + 0.6 * fade);
+          const s = it.cfg.scale * (1 - (1 - pop) ** 3) * (0.4 + 0.6 * gFade);
           it.grp.position.y = -0.15 + 0.15 * pop;
           it.grp.scale.setScalar(Math.max(0.001, s));
-          it.shellMat.opacity = 0.78 * fade;
-          it.coreMat.opacity = 0.95 * fade;
         }
         return t < dur;
       },
       cleanup() {
         for (const it of meshes) disposeObj(it.grp);
+        shellMat.dispose?.();
+        coreMat.dispose?.();
       }
     });
   }
@@ -597,7 +668,10 @@
       lv.player.ghostT = Math.max(lv.player.ghostT || 0, 1.8 * mult);
       lv.player.armor = Math.min(100, (lv.player.armor || 0) + Math.round(25 * mult));
       lv.player.heal?.(Math.round(15 * mult));
-      for (const b of (lv.bullets?.list || [])) {
+      const bl = lv.bullets?.list || [];
+      const step = Math.max(1, Math.floor(bl.length / 10));
+      for (let i = 0; i < bl.length; i += step) {
+        const b = bl[i];
         lv.fx.sparks?.(b.x, b.y, b.z, 0, 1, 0, 2, 3.5, 1, [0.4, 2.0, 1.3]);
       }
       lv.bullets?.clear?.();
@@ -614,6 +688,10 @@
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
 
+    // Share 2 materials across all blades in this cast
+    const bladeMat = makeGlowMat(0.35, 2.2, 1.45, null, 0.92, true);
+    const coreMat = makeGlowMat(1.6, 2.6, 2.2, null, 0.95, true);
+
     const blades = [];
     for (let i = 0; i < count; i++) {
       const u = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
@@ -622,9 +700,7 @@
       const hz = sz - fz * 0.45 + rz * u * 1.15;
 
       const grp = new T.Group();
-      const mat = makeGlowMat(0.35, 2.2, 1.45, null, 0.92, true);
-      const coreMat = makeGlowMat(1.6, 2.6, 2.2, null, 0.95, true);
-      const mesh = new T.Mesh(geoCache.blade, mat);
+      const mesh = new T.Mesh(geoCache.blade, bladeMat);
       const core = new T.Mesh(geoCache.blade, coreMat);
       core.scale.set(0.55, 0.7, 0.85);
       mesh.frustumCulled = false; core.frustumCulled = false;
@@ -634,8 +710,7 @@
       vfxRoot.add(grp);
 
       blades.push({
-        grp, mat, coreMat,
-        startX: hx, startY: hy, startZ: hz,
+        grp,
         x: hx, y: hy, z: hz,
         launchAt: 0.16 + i * 0.065,
         launched: false,
@@ -647,11 +722,18 @@
     }
 
     let t = 0;
+    let livingCache = [];
+    let nextScanAt = 0;
     activeFx.push({
       update(dt) {
         t += dt;
         let aliveCount = 0;
-        const living = lv.foes.filter((f) => f.alive && !f.hidden && Math.hypot(f.x - sx, f.z - sz) < 22);
+        if (t >= nextScanAt) {
+          nextScanAt = t + 0.15;
+          livingCache = lv.foes.filter((f) => f.alive && !f.hidden && Math.hypot(f.x - sx, f.z - sz) < 22);
+        }
+        const emitTracer = (frameParity & 1) === 0;
+
         for (let i = 0; i < blades.length; i++) {
           const b = blades[i];
           if (b.done) continue;
@@ -665,7 +747,7 @@
             b.y = 1.65 + (1 - Math.abs(u)) * 0.65 + Math.sin(t * 9 + i) * 0.08;
             b.z = bz - fz * 0.45 + rz * u * 1.15;
             b.grp.position.set(b.x, b.y, b.z);
-            const tgt = living.length ? living[i % living.length] : null;
+            const tgt = livingCache.length ? livingCache[i % livingCache.length] : null;
             const tx = tgt ? tgt.x : bx + fx * 10;
             const ty = tgt ? tgt.cy : 1.05;
             const tz = tgt ? tgt.z : bz + fz * 10;
@@ -674,7 +756,7 @@
           }
           if (!b.launched) {
             b.launched = true;
-            const tgt = living.length ? living[i % living.length] : null;
+            const tgt = livingCache.length ? livingCache[i % livingCache.length] : null;
             b.target = tgt;
             const tx = tgt ? tgt.x : b.x + fx * 14;
             const ty = tgt ? tgt.cy : 1.05;
@@ -697,9 +779,8 @@
           }
 
           const nx = b.x + b.vx * dt, ny = b.y + b.vy * dt, nz = b.z + b.vz * dt;
-          lv.fx.tracer?.(b.x, b.y, b.z, nx, ny, nz, [0.4, 2.2, 1.35], 0.09);
+          if (emitTracer) lv.fx.tracer?.(b.x, b.y, b.z, nx, ny, nz, [0.4, 2.2, 1.35], 0.08);
 
-          // Check hit on enemies
           let hitFoe = null;
           for (const f of lv.foes) {
             if (!f.alive || f.hidden) continue;
@@ -707,23 +788,22 @@
           }
           if (hitFoe) {
             const hd = Math.hypot(b.vx, b.vz) || 1;
-            lv.fx.sparks?.(hitFoe.x, hitFoe.cy, hitFoe.z, -b.vx / hd, 0.5, -b.vz / hd, 10, 6.5, 1.1, [0.4, 2.4, 1.4]);
-            lv.fx.flash?.(hitFoe.x, hitFoe.cy, hitFoe.z, 0.4, 2.1, 1.3, 4.5, 0.18);
+            lv.fx.sparks?.(hitFoe.x, hitFoe.cy, hitFoe.z, -b.vx / hd, 0.5, -b.vz / hd, 8, 6.0, 1.1, [0.4, 2.4, 1.4]);
+            lv.fx.flash?.(hitFoe.x, hitFoe.cy, hitFoe.z, 0.4, 2.1, 1.3, 4.5, 0.16);
             hit?.(hitFoe, dmgPerBlade, b.vx / hd, b.vz / hd, 0.5);
             b.done = true;
             b.grp.visible = false;
             continue;
           }
 
-          // Wall check
           const wallBlocked = lv.level && !lv.level.free(nx, nz, 0.12);
           if (wallBlocked || b.life <= 0 || ny <= 0.08) {
             if (wallBlocked && lv.level?.ray) {
               const spd = Math.hypot(b.vx, b.vz) || 1;
-              const m = lv.level.ray(b.x, Math.max(0.4, b.y), b.z, b.vx / spd, 0, b.vz / spd, 1.5);
+              const m = safeRay(lv, b.x, Math.max(0.4, b.y), b.z, b.vx / spd, 0, b.vz / spd, 1.5);
               if (m && m.what !== 'none') {
                 addWallMark(m.x, Math.max(0.4, b.y), m.z, m.nx, m.ny, m.nz, 'scorch', 0.9);
-                lv.fx.sparks?.(m.x + m.nx * 0.05, Math.max(0.4, b.y), m.z + m.nz * 0.05, m.nx, 0.4, m.nz, 8, 5.5, 1, [0.4, 2.2, 1.3]);
+                lv.fx.sparks?.(m.x + m.nx * 0.05, Math.max(0.4, b.y), m.z + m.nz * 0.05, m.nx, 0.4, m.nz, 6, 5.2, 1, [0.4, 2.2, 1.3]);
               }
             }
             b.done = true;
@@ -738,6 +818,8 @@
       },
       cleanup() {
         for (const b of blades) disposeObj(b.grp);
+        bladeMat.dispose?.();
+        coreMat.dispose?.();
       }
     });
   }
@@ -749,20 +831,21 @@
     const mult = slotIdx === 2 ? 1.5 : 1;
     const dmg = 78 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const hit = doDmg ? makeDamageFn(lv) : null;
-    const angles = slotIdx === 2 ? [-0.42, -0.21, 0, 0.21, 0.42] : [-0.26, 0, 0.26];
+    const angles = slotIdx === 2 ? [-0.36, -0.12, 0.12, 0.36] : [-0.26, 0, 0.26];
 
     lv.sfx?.('flare_throw', sx, sz, 1);
     lv.fx.flash?.(sx - Math.sin(yaw) * 0.6, 1.15, sz - Math.cos(yaw) * 0.6, 2.0, 0.85, 0.22, 6, 0.25);
 
     if (!vfxRoot || !T || !geoCache) return;
 
+    const outerMat = makeGlowMat(2.2, 0.72, 0.16, null, 0.82, true);
+    const coreMat = makeGlowMat(2.8, 2.2, 1.0, null, 0.98, true);
+    const haloMat = makeGlowMat(2.2, 0.85, 0.2, 'glow', 0.8, true);
+
     const balls = angles.map((off) => {
       const a = yaw + off;
       const dx = -Math.sin(a), dz = -Math.cos(a);
       const grp = new T.Group();
-      const outerMat = makeGlowMat(2.2, 0.72, 0.16, null, 0.82, true);
-      const coreMat = makeGlowMat(2.8, 2.2, 1.0, null, 0.98, true);
-      const haloMat = makeGlowMat(2.2, 0.85, 0.2, 'glow', 0.8, true);
       const outer = new T.Mesh(geoCache.ico, outerMat);
       const core = new T.Mesh(geoCache.ico, coreMat);
       core.scale.setScalar(0.58);
@@ -780,6 +863,8 @@
     activeFx.push({
       update(dt) {
         let anyAlive = false;
+        let explodedThisFrame = 0;
+        const emitTracer = (frameParity & 1) === 0;
         for (const b of balls) {
           if (b.done) continue;
           anyAlive = true;
@@ -789,9 +874,9 @@
 
           const nx = b.x + b.dx * b.speed * dt;
           const nz = b.z + b.dz * b.speed * dt;
-          lv.fx.tracer?.(b.x, b.y, b.z, nx, b.y, nz, [2.2, 0.95, 0.28], 0.12);
-          if (Math.random() < dt * 32) {
-            lv.fx.puff?.(0, b.x, b.y, b.z, { size: 0.26, grow: 0.55, life: 0.26, heat: 1, drag: 3 });
+          if (emitTracer) lv.fx.tracer?.(b.x, b.y, b.z, nx, b.y, nz, [2.2, 0.95, 0.28], 0.1);
+          if (Math.random() < dt * 20) {
+            lv.fx.puff?.(0, b.x, b.y, b.z, { size: 0.24, grow: 0.5, life: 0.24, heat: 1, drag: 3 });
           }
 
           let impactHit = false;
@@ -800,7 +885,7 @@
             if (Math.hypot(f.x - nx, f.z - nz) < f.radius + 0.52) { impactHit = true; break; }
           }
 
-          const m = lv.level?.ray ? lv.level.ray(b.x, b.y, b.z, b.dx, 0, b.dz, b.speed * dt + 0.35) : null;
+          const m = safeRay(lv, b.x, b.y, b.z, b.dx, 0, b.dz, b.speed * dt + 0.35);
           const hitWall = m && m.what !== 'none' && m.t <= b.speed * dt + 0.25;
 
           if (impactHit || hitWall || b.age >= 0.58) {
@@ -808,13 +893,13 @@
             b.grp.visible = false;
             const ex = hitWall ? m.x - b.dx * 0.25 : nx;
             const ez = hitWall ? m.z - b.dz * 0.25 : nz;
-            if (hitWall) addWallMark(m.x, b.y, m.z, m.nx, m.ny, m.nz, 'scorch', 1.5);
+            if (hitWall) addWallMark(m.x, b.y, m.z, m.nx, m.ny, m.nz, 'scorch', 1.45);
             scorchNearbyWall(lv, ex, b.y, ez, 'scorch');
-            lv.fx.explode?.(ex, 0.4, ez, { r: 1.55, fire: true, shake: 0.01 });
-            spawnFlamePillar(lv, ex, ez, 2.25 * (slotIdx === 2 ? 1.2 : 1), dmg, hit);
-            if (doDmg && lv.flares) {
-              lv.flares.push({ x: ex, y: 0.15, z: ez, vx: 0, vy: 0, vz: 0, t: 0 });
+            if (explodedThisFrame < 2) {
+              lv.fx.explode?.(ex, 0.4, ez, { r: 1.15, fire: true, shake: 0.008 });
+              explodedThisFrame++;
             }
+            spawnFlamePillar(lv, ex, ez, 2.2 * (slotIdx === 2 ? 1.2 : 1), dmg, hit);
             continue;
           }
 
@@ -825,6 +910,9 @@
       },
       cleanup() {
         for (const b of balls) disposeObj(b.grp);
+        outerMat.dispose?.();
+        coreMat.dispose?.();
+        haloMat.dispose?.();
       }
     });
   }
@@ -845,45 +933,54 @@
     if (!vfxRoot || !T || !geoCache) return;
 
     const lanes = slotIdx === 2 ? [-0.28, 0, 0.28] : [0];
+    const perLane = slotIdx === 2 ? 5 : 7;
+    const stepDist = slotIdx === 2 ? 1.65 : 1.35;
     const spikes = [];
+
+    // Share 2 materials across all spikes in this cast (instead of 66 separate T.Mats!)
+    const rockMat = new T.Mat({ color: 0x3b3532, transparent: true, opacity: 0.96, fog: false, side: 2 });
+    const magmaMat = makeGlowMat(2.4, 0.95, 0.22, null, 0.9, true);
 
     for (const off of lanes) {
       const a = yaw + off;
       const fx = -Math.sin(a), fz = -Math.cos(a);
       const rx = Math.cos(a), rz = -Math.sin(a);
-      for (let i = 0; i < 11; i++) {
-        const dist = 1.15 + i * 1.05;
+      for (let i = 0; i < perLane; i++) {
+        const dist = 1.15 + i * stepDist;
         const jitter = (Math.random() - 0.5) * 0.42;
         const px = sx + fx * dist + rx * jitter;
         const pz = sz + fz * dist + rz * jitter;
         if (lv.level && !lv.level.free(px, pz, 0.18)) {
-          if (lv.level.ray) {
-            const m = lv.level.ray(px - fx * 0.8, 0.85, pz - fz * 0.8, fx, 0, fz, 1.3);
-            if (m && m.what !== 'none') addWallMark(m.x, 0.75, m.z, m.nx, m.ny, m.nz, 'scorch', 1.25);
-          }
+          const m = safeRay(lv, px - fx * 0.8, 0.85, pz - fz * 0.8, fx, 0, fz, 1.3);
+          if (m && m.what !== 'none') addWallMark(m.x, 0.75, m.z, m.nx, m.ny, m.nz, 'scorch', 1.25);
           break;
         }
         const grp = new T.Group();
-        const rockMat = new T.Mat({ color: 0x3b3532, transparent: true, opacity: 0.96, side: 2 });
-        const magmaMat = makeGlowMat(2.4, 0.95, 0.22, null, 0.9, true);
         const rock = new T.Mesh(geoCache.rockSpike, rockMat);
         const magma = new T.Mesh(geoCache.rockSpike, magmaMat);
         magma.scale.set(0.58, 1.03, 0.58);
         rock.frustumCulled = false; magma.frustumCulled = false;
         grp.add(rock, magma);
-        const sc = 0.72 + (i / 11) * 0.75 + Math.random() * 0.2;
+        const sc = 0.72 + (i / perLane) * 0.75 + Math.random() * 0.2;
         grp.position.set(px, -0.2, pz);
         grp.rotation.set(-fz * 0.25 + (Math.random() - 0.5) * 0.2, Math.random() * 6.28, fx * 0.25 + (Math.random() - 0.5) * 0.2);
         grp.scale.setScalar(0.001);
         vfxRoot.add(grp);
 
         spikes.push({
-          grp, rockMat, magmaMat,
+          grp,
+          idx: i,
           x: px, z: pz, fx, fz, scale: sc,
-          delay: i * 0.032,
+          delay: i * 0.036,
           triggered: false
         });
       }
+    }
+
+    if (!spikes.length) {
+      rockMat.dispose?.();
+      magmaMat.dispose?.();
+      return;
     }
 
     let t = 0;
@@ -891,19 +988,23 @@
     activeFx.push({
       update(dt) {
         t += dt;
+        const gFade = t > 0.72 ? Math.max(0, 1 - (t - 0.72) / (dur - 0.72)) : 1;
+        magmaMat.opacity = 0.9 * gFade;
+        rockMat.opacity = 0.96 * gFade;
+
         for (const sp of spikes) {
           const lt = t - sp.delay;
           if (lt <= 0) continue;
           if (!sp.triggered) {
             sp.triggered = true;
-            addFloorMark(sp.x, sp.z, 'scorch', 0.65 * sp.scale, 0xffffff, false);
-            lv.fx.dust?.(sp.x, sp.z, 3, 0.45, 2.2, 0, 0);
-            lv.fx.sparks?.(sp.x, 0.45, sp.z, 0, 1, 0, 5, 5.5, 1, [2.2, 1.0, 0.25]);
+            if ((sp.idx & 1) === 0) addFloorMark(sp.x, sp.z, 'scorch', 0.7 * sp.scale, 0xffffff, false);
+            lv.fx.dust?.(sp.x, sp.z, 2, 0.42, 2.0, 0, 0);
+            lv.fx.sparks?.(sp.x, 0.45, sp.z, 0, 1, 0, 4, 5.2, 1, [2.2, 1.0, 0.25]);
             if (doDmg) {
-              lv.breakage?.blast(sp.x, 0.5, sp.z, 1.25, 120, 5);
+              if (sp.idx % 3 === 0) lv.breakage?.blast(sp.x, 0.5, sp.z, 1.8, 120, 5);
               for (const f of lv.foes) {
                 if (!f.alive || f.hidden || hitFoes.has(f)) continue;
-                if (Math.hypot(f.x - sp.x, f.z - sp.z) <= f.radius + 1.15) {
+                if (Math.hypot(f.x - sp.x, f.z - sp.z) <= f.radius + 1.25) {
                   hitFoes.add(f);
                   hit(f, dmg, sp.fx, sp.fz, 2.4 * mult);
                 }
@@ -911,17 +1012,16 @@
             }
           }
           const pop = Math.min(1, lt / 0.075);
-          const fade = lt > 0.7 ? Math.max(0, 1 - (lt - 0.7) / 0.55) : 1;
-          const s = sp.scale * (1 - (1 - pop) ** 3) * (0.2 + 0.8 * fade);
-          sp.grp.position.y = -0.15 + 0.15 * pop - (1 - fade) * 0.45;
+          const s = sp.scale * (1 - (1 - pop) ** 3) * (0.2 + 0.8 * gFade);
+          sp.grp.position.y = -0.15 + 0.15 * pop - (1 - gFade) * 0.45;
           sp.grp.scale.setScalar(Math.max(0.001, s));
-          sp.magmaMat.opacity = 0.9 * fade;
-          sp.rockMat.opacity = 0.96 * fade;
         }
         return t < dur;
       },
       cleanup() {
         for (const sp of spikes) disposeObj(sp.grp);
+        rockMat.dispose?.();
+        magmaMat.dispose?.();
       }
     });
   }
@@ -945,7 +1045,7 @@
 
     if (!vfxRoot || !T || !geoCache) return;
 
-    const count = slotIdx === 2 ? 9 : 6;
+    const count = slotIdx === 2 ? 7 : 5;
     const dmg = 52 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -954,14 +1054,17 @@
       .filter((f) => f.alive && !f.hidden && Math.hypot(f.x - sx, f.z - sz) < 25)
       .sort((a, b) => Math.hypot(a.x - sx, a.z - sz) - Math.hypot(b.x - sx, b.z - sz));
 
-    // Raycast fallback target if room is clear
-    const wallTarget = lv.level?.ray ? lv.level.ray(sx, 1.05, sz, fx, 0, fz, 14) : null;
+    const wallTarget = safeRay(lv, sx, 1.05, sz, fx, 0, fz, 14);
+    const savedWall = wallTarget && wallTarget.what !== 'none'
+      ? { x: wallTarget.x, z: wallTarget.z, nx: wallTarget.nx, ny: wallTarget.ny, nz: wallTarget.nz }
+      : null;
+
+    const coreMat = makeGlowMat(2.5, 1.8, 2.8, null, 0.96, true);
+    const haloMat = makeGlowMat(1.6, 0.55, 2.6, 'glow', 0.9, true);
 
     const missiles = [];
     for (let i = 0; i < count; i++) {
       const grp = new T.Group();
-      const coreMat = makeGlowMat(2.5, 1.8, 2.8, null, 0.96, true);
-      const haloMat = makeGlowMat(1.6, 0.55, 2.6, 'glow', 0.9, true);
       const orb = new T.Mesh(geoCache.ico, coreMat);
       orb.scale.setScalar(0.38);
       const halo = new T.Mesh(geoCache.plane, haloMat);
@@ -972,15 +1075,15 @@
       vfxRoot.add(grp);
 
       const tgt = living.length ? living[i % living.length] : null;
-      const endX = tgt ? tgt.x : (wallTarget && wallTarget.what !== 'none' ? wallTarget.x : sx + fx * 11);
+      const endX = tgt ? tgt.x : (savedWall ? savedWall.x : sx + fx * 11);
       const endY = tgt ? tgt.cy : 1.05;
-      const endZ = tgt ? tgt.z : (wallTarget && wallTarget.what !== 'none' ? wallTarget.z : sz + fz * 11);
+      const endZ = tgt ? tgt.z : (savedWall ? savedWall.z : sz + fz * 11);
 
       const launchAt = 0.18 + i * 0.085;
       const sideSign = i % 2 ? 1 : -1;
       const p1Off = 1.6 + (i % 3) * 0.45;
       missiles.push({
-        grp, coreMat, haloMat,
+        grp,
         tgt,
         endX, endY, endZ,
         p0x: sx, p0y: 1.8, p0z: sz,
@@ -990,7 +1093,7 @@
         launchAt,
         flightDur: 0.38,
         sideSign,
-        hitWallInfo: !tgt && wallTarget && wallTarget.what !== 'none' ? wallTarget : null,
+        hitWallInfo: !tgt ? savedWall : null,
         done: false
       });
     }
@@ -1003,6 +1106,7 @@
         const pNow = lv.player;
         const cx = doDmg && pNow ? pNow.x : sx;
         const cz = doDmg && pNow ? pNow.z : sz;
+        const emitTracer = (frameParity & 1) === 0;
 
         for (let i = 0; i < missiles.length; i++) {
           const m = missiles[i];
@@ -1034,7 +1138,7 @@
           const y = a * a * a * m.p0y + 3 * a * a * k * m.p1y + 3 * a * k * k * m.p2y + k * k * k * m.endY;
           const z = a * a * a * m.p0z + 3 * a * a * k * m.p1z + 3 * a * k * k * m.p2z + k * k * k * m.endZ;
 
-          lv.fx.tracer?.(m.prevX, m.prevY, m.prevZ, x, y, z, [1.8, 0.75, 2.5], 0.085);
+          if (emitTracer) lv.fx.tracer?.(m.prevX, m.prevY, m.prevZ, x, y, z, [1.8, 0.75, 2.5], 0.08);
           m.prevX = x; m.prevY = y; m.prevZ = z;
           m.grp.position.set(x, y, z);
 
@@ -1042,7 +1146,7 @@
             m.done = true;
             m.grp.visible = false;
             lv.fx.flash?.(x, y, z, 1.5, 0.65, 2.3, 4.5, 0.16);
-            lv.fx.sparks?.(x, y, z, 0, 1, 0, 8, 5.5, 1, [1.8, 0.8, 2.5]);
+            lv.fx.sparks?.(x, y, z, 0, 1, 0, 6, 5.5, 1, [1.8, 0.8, 2.5]);
             lv.sfxGap?.('arc', x, z, 0.45, 0.05);
             if (m.tgt && m.tgt.alive) {
               const dx = m.tgt.x - cx, dz = m.tgt.z - cz, d = Math.hypot(dx, dz) || 1;
@@ -1057,6 +1161,8 @@
       },
       cleanup() {
         for (const m of missiles) disposeObj(m.grp);
+        coreMat.dispose?.();
+        haloMat.dispose?.();
       }
     });
   }
@@ -1068,7 +1174,7 @@
     const mult = slotIdx === 2 ? 1.5 : 1;
     const dmg = 160 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const hit = doDmg ? makeDamageFn(lv) : null;
-    const count = slotIdx === 2 ? 5 : 3;
+    const count = slotIdx === 2 ? 4 : 3;
 
     lv.sfx?.('overdrive', sx, sz, 0.9);
 
@@ -1079,22 +1185,23 @@
       .sort((a, b) => Math.hypot(a.x - sx, a.z - sz) - Math.hypot(b.x - sx, b.z - sz));
 
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-    const meteors = [];
+    const rockMat = new T.Mat({ color: 0x30140a, transparent: true, opacity: 0.98, fog: false });
+    const glowMat = makeGlowMat(2.5, 0.92, 0.22, null, 0.92, true);
+    const coronaMat = makeGlowMat(2.2, 0.55, 0.15, 'glow', 0.85, true);
+    const warnMat = makeGlowMat(2.4, 0.6, 0.18, 'seal', 0.88, true);
 
+    const meteors = [];
     for (let i = 0; i < count; i++) {
       const f = living.length ? living[i % living.length] : null;
       let tx = f ? f.x : sx + fx * (5.5 + i * 2.6);
       let tz = f ? f.z : sz + fz * (5.5 + i * 2.6);
-      if (lv.level && !lv.level.free(tx, tz, 0.3) && lv.level.ray) {
-        const m = lv.level.ray(sx, 1.0, sz, fx, 0, fz, 12);
+      if (lv.level && !lv.level.free(tx, tz, 0.3)) {
+        const m = safeRay(lv, sx, 1.0, sz, fx, 0, fz, 12);
         if (m && m.what !== 'none') { tx = m.x - fx * 0.6; tz = m.z - fz * 0.6; }
       }
 
       const startX = tx + 4.8, startY = 14.5, startZ = tz - 6.8;
       const grp = new T.Group();
-      const rockMat = new T.Mat({ color: 0x30140a, transparent: true, opacity: 0.98 });
-      const glowMat = makeGlowMat(2.5, 0.92, 0.22, null, 0.92, true);
-      const coronaMat = makeGlowMat(2.2, 0.55, 0.15, 'glow', 0.85, true);
       const body = new T.Mesh(geoCache.ico, rockMat);
       body.scale.setScalar(1.35);
       const molten = new T.Mesh(geoCache.ico, glowMat);
@@ -1107,7 +1214,6 @@
       grp.position.set(startX, startY, startZ);
       vfxRoot.add(grp);
 
-      const warnMat = makeGlowMat(2.4, 0.6, 0.18, 'seal', 0.88, true);
       const warn = new T.Mesh(geoCache.plane, warnMat);
       warn.rotation.x = -Math.PI / 2;
       warn.position.set(tx, 0.05, tz);
@@ -1116,7 +1222,7 @@
       vfxRoot.add(warn);
 
       meteors.push({
-        grp, warn, warnMat,
+        grp, warn,
         tx, tz, startX, startY, startZ,
         prevX: startX, prevY: startY, prevZ: startZ,
         delay: i * 0.18,
@@ -1130,18 +1236,19 @@
       update(dt) {
         t += dt;
         let pending = 0;
+        warnMat.opacity = 0.55 + 0.35 * Math.sin(t * 14);
+        const emitTracer = (frameParity & 1) === 0;
+
         for (const mt of meteors) {
           if (mt.hitDone) continue;
           pending++;
           const lt = t - mt.delay;
           mt.warn.rotation.z += dt * 2.2;
           if (lt < 0) {
-            mt.warnMat.opacity = 0.45 + 0.35 * Math.sin(t * 14);
             mt.grp.visible = false;
             continue;
           }
           mt.grp.visible = true;
-          mt.warnMat.opacity = 0.95;
           const u = Math.min(1, lt / mt.fallDur);
           const k = u * u;
           const x = mt.startX + (mt.tx - mt.startX) * k;
@@ -1151,8 +1258,8 @@
           mt.grp.position.set(x, y, z);
           mt.grp.rotation.x += dt * 8;
           mt.grp.rotation.y += dt * 10;
-          lv.fx.tracer?.(mt.prevX, mt.prevY, mt.prevZ, x, y, z, [2.6, 1.15, 0.32], 0.24);
-          lv.fx.puff?.(0, x, y, z, { size: 0.45, grow: 0.9, life: 0.35, heat: 1, drag: 2.5 });
+          if (emitTracer) lv.fx.tracer?.(mt.prevX, mt.prevY, mt.prevZ, x, y, z, [2.6, 1.15, 0.32], 0.2);
+          if (Math.random() < dt * 18) lv.fx.puff?.(0, x, y, z, { size: 0.4, grow: 0.85, life: 0.32, heat: 1, drag: 2.5 });
           mt.prevX = x; mt.prevY = y; mt.prevZ = z;
 
           if (u >= 1) {
@@ -1163,12 +1270,12 @@
             const rad = 3.4 * (slotIdx === 2 ? 1.2 : 1);
             lv.whiteFlash = Math.max(lv.whiteFlash || 0, 0.11);
             lv.fx.shake?.(0.016, 0.36);
-            lv.fx.explode?.(mt.tx, 0.45, mt.tz, { r: 2.4, fire: true, shake: 0.014 });
-            lv.fx.flash?.(mt.tx, 1.2, mt.tz, 2.5, 1.1, 0.35, 10, 0.45);
-            lv.fx.sparks?.(mt.tx, 0.6, mt.tz, 0, 1, 0, 22, 8.5, 1.4, [2.4, 1.1, 0.3]);
-            lv.sfx?.('explode_big', mt.tx, mt.tz, 0.92);
+            lv.fx.explode?.(mt.tx, 0.45, mt.tz, { r: 1.75, fire: true, shake: 0.014 });
+            lv.fx.flash?.(mt.tx, 1.2, mt.tz, 2.5, 1.1, 0.35, 9, 0.42);
+            lv.fx.sparks?.(mt.tx, 0.6, mt.tz, 0, 1, 0, 14, 8.0, 1.3, [2.4, 1.1, 0.3]);
+            lv.sfxGap?.('explode_big', mt.tx, mt.tz, 0.9, 0.08);
 
-            addFloorMark(mt.tx, mt.tz, 'scorch', rad * 0.9, 0xffffff, false);
+            addFloorMark(mt.tx, mt.tz, 'scorch', rad * 0.85, 0xffffff, false);
             spawnShockRing(mt.tx, 0.09, mt.tz, rad * 1.4, 2.5, 1.05, 0.28, 0.52);
             scorchNearbyWall(lv, mt.tx, 0.95, mt.tz, 'scorch');
 
@@ -1191,6 +1298,10 @@
           disposeObj(mt.grp);
           disposeObj(mt.warn);
         }
+        rockMat.dispose?.();
+        glowMat.dispose?.();
+        coronaMat.dispose?.();
+        warnMat.dispose?.();
       }
     });
   }
@@ -1212,11 +1323,19 @@
   }
 
   function tick(dt, lv) {
+    frameParity++;
+    if (warmGroup) clearWarm();
     if (!activeFx.length || !lv) return;
     for (let i = activeFx.length - 1; i >= 0; i--) {
-      const keep = activeFx[i].update(dt);
+      let keep = false;
+      try {
+        keep = activeFx[i].update(dt);
+      } catch (err) {
+        console.error('[VFX] spell update error:', err);
+        keep = false;
+      }
       if (!keep) {
-        activeFx[i].cleanup?.();
+        try { activeFx[i].cleanup?.(); } catch {}
         activeFx.splice(i, 1);
       }
     }
@@ -1224,6 +1343,8 @@
 
   window.__HC_VFX = {
     setupFloor,
+    clearWarm,
+    setVisible: (v) => { if (vfxRoot) vfxRoot.visible = !!v; },
     addWallMark,
     addFloorMark,
     castSpell,
