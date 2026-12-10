@@ -1242,6 +1242,7 @@
     if (isHost()) {
       for (const f of lv.foes) f._netId = nextNetId++;
       for (const pk of lv.pickups) pk._pid = nextPid++;
+      syncSquadWeaponPickups(lv);
       worldAccum = WORLD_INTERVAL;
       if (currentRoom && activeTransport === 'supabase') {
         currentRoom.floor = lv.depth || 1;
@@ -1253,6 +1254,54 @@
       lv.boss = null;
       pendingSquadWarp = true;
     }
+  }
+
+  const WEAPON_KINDS = new Set(['wKestrel', 'wBreaker', 'wLance']);
+
+  function syncSquadWeaponPickups(lv) {
+    if (!inCoopMatch || !isHost() || !lv?.pickups || !lv?.level) return;
+    if (!lv._coopBaseWeapons) {
+      lv._coopBaseWeapons = lv.pickups
+        .filter((pk) => WEAPON_KINDS.has(pk.kind))
+        .map((pk) => ({ kind: pk.kind, x: pk.x, z: pk.z, copies: 1 }));
+    }
+    const targetCount = Math.min(
+      MAX_PLAYERS,
+      Math.max(currentRoom?.players?.length || 1, peers.size + 1, 1)
+    );
+    const offsets = [
+      [1.05, 0], [-1.05, 0], [0, 1.05], [0, -1.05],
+      [1.05, 1.05], [-1.05, 1.05], [1.05, -1.05], [-1.05, -1.05],
+      [1.9, 0], [-1.9, 0], [0, 1.9], [0, -1.9]
+    ];
+    let added = false;
+    for (const base of lv._coopBaseWeapons) {
+      while (base.copies < targetCount) {
+        const useHostAnchor = lv.player && Math.hypot(lv.player.x - base.x, lv.player.z - base.z) > 12;
+        const ax = useHostAnchor ? lv.player.x : base.x;
+        const az = useHostAnchor ? lv.player.z : base.z;
+        let sx = ax, sz = az;
+        for (const [ox, oz] of offsets) {
+          const cx = ax + ox, cz = az + oz;
+          if (!lv.level.free(cx, cz, 0.25)) continue;
+          if (lv.pickups.some((p) => !p.taken && Math.hypot(p.x - cx, p.z - cz) < 0.72)) continue;
+          sx = cx; sz = cz;
+          break;
+        }
+        lv.pickups.push({
+          _pid: nextPid++,
+          kind: base.kind,
+          x: sx,
+          z: sz,
+          taken: false,
+          t: Math.random() * 6
+        });
+        lv.fx?.glitch?.(sx, sz, 0.9, [0.5, 1.4, 1.1], 0.5);
+        base.copies++;
+        added = true;
+      }
+    }
+    if (added) worldAccum = WORLD_INTERVAL;
   }
 
   function findSafeSpotNear(lv, tx, tz) {
@@ -1451,6 +1500,10 @@
       case 'ammoBullets': return h && e.ammo.bullets < h.kestrel.maxAmmo;
       case 'ammoShells': return h && e.ammo.shells < h.breaker.maxAmmo;
       case 'ammoCells': return h && e.ammo.cells < h.lance.maxAmmo;
+      case 'wKestrel': case 'wBreaker': case 'wLance': {
+        const gid = kind === 'wKestrel' ? 'kestrel' : kind === 'wBreaker' ? 'breaker' : 'lance';
+        return !inCoopMatch || !e.guns.has(gid);
+      }
       default: return true;
     }
   }
@@ -1492,8 +1545,9 @@
         const gid = pk.kind === 'wKestrel' ? 'kestrel' : pk.kind === 'wBreaker' ? 'breaker' : 'lance';
         const g = h && h[gid];
         if (!g) break;
-        if (e.guns.has(gid)) r = addAmmo(g.ammo, g.mag * 2, g.maxAmmo);
-        else {
+        if (e.guns.has(gid)) {
+          if (!inCoopMatch) r = addAmmo(g.ammo, g.mag * 2, g.maxAmmo);
+        } else {
           e.guns.add(gid); e.mag[gid] = e.magSize(gid);
           e.ammo[g.ammo] = Math.min(g.maxAmmo, e.ammo[g.ammo] + g.mag * 2);
           e.selectGun(gid); r = true;
@@ -1798,6 +1852,7 @@
     }
 
     if (isHost()) {
+      syncSquadWeaponPickups(lv);
       worldAccum += dt;
       if (worldAccum >= WORLD_INTERVAL) {
         worldAccum = 0;
