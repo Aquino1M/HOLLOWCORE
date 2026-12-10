@@ -1630,8 +1630,9 @@
           continue;
         }
       } else if (f) {
-        if (hp < f.hp) f.flash = 0.8;
+        if (hp < f.hp) { f.flash = 1; f.punch = Math.max(f.punch || 0, 0.85); f._hpShowT = Math.max(f._hpShowT || 0, 2.2); }
         f.hp = hp; f.maxHp = maxHp; f.state = state; f.awake = !!awake;
+        if (lv.time - (f._predAt || 0) >= 0.25) f._predHp = hp;
         f.scale = scale; f.champion = !!champion; f.alive = true; f.hidden = false;
         if (Math.hypot(x - f.x, z - f.z) > 6) { f.x = x; f.y = y; f.z = z; f.face = face; }
         f._tx = x; f._ty = y; f._tz = z; f._tface = face;
@@ -1715,6 +1716,7 @@
       }
       f.t = (f.t || 0) + dt;
       f.flash = Math.max(0, (f.flash || 0) - dt * 5);
+      f.punch = Math.max(0, (f.punch || 0) - dt * 7);
     }
     const localP = lv.player;
     const f = lv.depth || 1;
