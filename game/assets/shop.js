@@ -4,25 +4,18 @@
   const SLOT_KEYS = ['Q', 'E', 'F'];
   const DEFAULT_SLOTS = ['arc', 'flare', 'overdrive'];
 
-  // 3D volumetric SVG icons for all 9 active Q/E/F powers
+  // Nano Banana 3 3D ability icons for all 9 active Q/E/F powers
+  const pwrImg = (id) => `<img src="./assets/ui/powers/${id}.webp" class="ico3d" style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;" alt="" draggable="false">`;
   const POWER_ICONS = {
-    arc: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gArc" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e3ffff"/><stop offset="50%" stop-color="#38e8ff"/><stop offset="100%" stop-color="#0a5275"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#061a24" stroke="#53eeff" stroke-width="1.5"/><path d="M12,48 L26,28 L34,34 L52,14" fill="none" stroke="url(#gArc)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12,48 L26,28 L34,34 L52,14" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="48" r="3.5" fill="#c7ffff"/><circle cx="52" cy="14" r="4" fill="#ffffff"/></svg>`,
-
-    flare: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gFlr" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff0a6"/><stop offset="50%" stop-color="#ff6e24"/><stop offset="100%" stop-color="#6b1505"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#1f0d06" stroke="#ff8240" stroke-width="1.5"/><ellipse cx="38" cy="46" rx="16" ry="7" fill="url(#gFlr)" opacity=".9"/><path d="M24,14 L34,19 L26,35 L16,30 Z" fill="#5e6873" stroke="#d4dce3" stroke-width="1.2"/><path d="M20,22 L30,27" stroke="#ff7a29" stroke-width="3.5"/><path d="M36,44 C32,34 40,26 42,20 C46,28 52,34 46,44 Z" fill="#ffd466"/></svg>`,
-
-    overdrive: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gOd" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e3fff6"/><stop offset="50%" stop-color="#68ffc9"/><stop offset="100%" stop-color="#0b5446"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#061c18" stroke="#86ffbe" stroke-width="1.5"/><circle cx="32" cy="32" r="10" fill="url(#gOd)"/><path d="M32,10 L32,20 M32,44 L32,54 M10,32 L20,32 M44,32 L54,32 M16,16 L24,24 M40,40 L48,48 M48,16 L40,24 M24,40 L16,48" stroke="#c7fff0" stroke-width="2.5" stroke-linecap="round"/><circle cx="32" cy="32" r="5" fill="#ffffff"/></svg>`,
-
-    cryo_nova: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gCryo" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f2fdff"/><stop offset="50%" stop-color="#52dfff"/><stop offset="100%" stop-color="#0b4b78"/></linearGradient></defs><polygon points="32,5 55,18 55,46 32,59 9,46 9,18" fill="#071a2b" stroke="#6ee7ff" stroke-width="1.5"/><polygon points="32,10 38,48 26,48" fill="url(#gCryo)" stroke="#ffffff" stroke-width="1"/><polygon points="18,22 28,50 18,50" fill="url(#gCryo)" opacity=".88"/><polygon points="46,22 46,50 36,50" fill="url(#gCryo)" opacity=".88"/><ellipse cx="32" cy="50" rx="18" ry="4" fill="none" stroke="#99f3ff" stroke-width="1.6"/></svg>`,
-
-    aegis_pulse: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gAe1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e3fff4"/><stop offset="50%" stop-color="#3bf0a8"/><stop offset="100%" stop-color="#094f3a"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#061d17" stroke="#53f2b6" stroke-width="1.5"/><polygon points="32,10 37,32 32,52 27,32" fill="url(#gAe1)" stroke="#ffffff" stroke-width="1"/><polygon points="17,18 24,35 19,49 14,34" fill="url(#gAe1)" opacity=".85"/><polygon points="47,18 50,34 45,49 40,35" fill="url(#gAe1)" opacity=".85"/><circle cx="32" cy="48" r="3" fill="#ffffff"/></svg>`,
-
-    plasma_barrage: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gPl1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff6b8"/><stop offset="50%" stop-color="#ff6a1f"/><stop offset="100%" stop-color="#701305"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#210a06" stroke="#ff7a3c" stroke-width="1.5"/><path d="M24,52 L28,16 L36,16 L40,52 Z" fill="url(#gPl1)" opacity=".78"/><circle cx="32" cy="27" r="11" fill="url(#gPl1)" stroke="#ffe89c" stroke-width="1.4"/><circle cx="32" cy="27" r="4.5" fill="#ffffff"/><ellipse cx="32" cy="51" rx="17" ry="4.5" fill="none" stroke="#ffb04d" stroke-width="1.8"/></svg>`,
-
-    emp_shock: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gEmp" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd97a"/><stop offset="55%" stop-color="#d96b27"/><stop offset="100%" stop-color="#3a2822"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#1c1410" stroke="#e89a4a" stroke-width="1.5"/><polygon points="14,50 22,22 29,50" fill="#4a3e38" stroke="#ffb84d" stroke-width="1.3"/><polygon points="26,50 35,12 43,50" fill="url(#gEmp)" stroke="#ffe09e" stroke-width="1.3"/><polygon points="40,50 47,26 53,50" fill="#4a3e38" stroke="#ffb84d" stroke-width="1.3"/><line x1="10" y1="51" x2="54" y2="51" stroke="#ff9636" stroke-width="2.5"/></svg>`,
-
-    fury_boost: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gFur" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f7e6ff"/><stop offset="50%" stop-color="#b46eff"/><stop offset="100%" stop-color="#411185"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#150826" stroke="#c58aff" stroke-width="1.5"/><path d="M14,48 Q16,24 38,16" fill="none" stroke="#c58aff" stroke-width="2.5"/><path d="M22,52 Q36,36 50,22" fill="none" stroke="#e4bfff" stroke-width="2.5"/><circle cx="38" cy="16" r="5.5" fill="url(#gFur)" stroke="#ffffff" stroke-width="1.2"/><circle cx="50" cy="22" r="4.5" fill="url(#gFur)" stroke="#ffffff" stroke-width="1.2"/><circle cx="20" cy="30" r="4.5" fill="url(#gFur)" stroke="#ffffff" stroke-width="1.2"/></svg>`,
-
-    orbital_strike: `<svg viewBox="0 0 64 64" class="ico3d"><defs><linearGradient id="gOrb" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff4b8"/><stop offset="45%" stop-color="#ff5a26"/><stop offset="100%" stop-color="#4d0d08"/></linearGradient></defs><rect x="6" y="6" width="52" height="52" rx="10" fill="#1c0806" stroke="#ff6c3b" stroke-width="1.5"/><path d="M48,12 L24,36" stroke="#ffb35c" stroke-width="6" stroke-linecap="round"/><circle cx="24" cy="38" r="10" fill="url(#gOrb)" stroke="#fff0b8" stroke-width="1.4"/><ellipse cx="28" cy="49" rx="18" ry="5" fill="none" stroke="#ff7a42" stroke-width="2.2"/></svg>`
+    arc: pwrImg('arc'),
+    flare: pwrImg('flare'),
+    overdrive: pwrImg('overdrive'),
+    cryo_nova: pwrImg('cryo_nova'),
+    aegis_pulse: pwrImg('aegis_pulse'),
+    plasma_barrage: pwrImg('plasma_barrage'),
+    emp_shock: pwrImg('emp_shock'),
+    fury_boost: pwrImg('fury_boost'),
+    orbital_strike: pwrImg('orbital_strike')
   };
 
   // 6 completely distinct character illustrations for each Skin
