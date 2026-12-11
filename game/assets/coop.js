@@ -2197,26 +2197,28 @@
     const st = document.createElement('style');
     st.id = 'hc-squad-panel-css';
     st.textContent = `
-      #coop-squad-panel{position:fixed;left:18px;top:116px;z-index:14;display:flex;flex-direction:column;gap:7px;pointer-events:none;font-family:'Rajdhani','Orbitron',monospace,sans-serif}
-      .hc-sq-card{display:flex;align-items:center;gap:9px;min-width:196px;max-width:240px;padding:6px 10px 6px 7px;background:rgba(6,18,16,0.84);border:1px solid rgba(134,255,190,0.34);border-left:3px solid #86ffbe;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,0.45);backdrop-filter:blur(4px);transition:opacity .2s}
+      #coop-squad-panel{position:fixed;left:18px;top:122px;z-index:14;display:flex;flex-direction:column;gap:6px;pointer-events:none;font-family:var(--mono,'Share Tech Mono',monospace)}
+      .hc-sq-hdr{font-size:10px;font-weight:700;letter-spacing:.16em;color:#86ffbe;opacity:.88;padding:2px 4px;text-transform:uppercase;text-shadow:0 1px 4px rgba(0,0,0,.85)}
+      .hc-sq-card{display:flex;align-items:center;gap:9px;min-width:206px;max-width:250px;padding:6px 10px 6px 7px;background:rgba(3,12,11,0.86);border:1px solid rgba(134,255,190,0.34);border-left:3px solid #86ffbe;box-shadow:0 4px 14px rgba(0,0,0,0.48);backdrop-filter:blur(4px);transition:opacity .2s}
+      .hc-sq-card.empty{min-width:196px;padding:8px 11px;color:#7fb49e;font-size:11px;letter-spacing:.1em;border-left-color:rgba(134,255,190,0.4)}
       .hc-sq-card.dead{opacity:0.58;border-color:rgba(255,77,102,0.45);border-left-color:#ff4d66}
-      .hc-sq-av{width:34px;height:34px;border-radius:4px;overflow:hidden;flex-shrink:0;background:rgba(10,28,24,0.95);border:1.5px solid rgba(134,255,190,0.5);display:flex;align-items:center;justify-content:center}
+      .hc-sq-av{width:38px;height:38px;border-radius:3px;overflow:hidden;flex-shrink:0;background:rgba(10,28,24,0.95);border:1.5px solid rgba(134,255,190,0.5);display:flex;align-items:center;justify-content:center}
       .hc-sq-av img,.hc-sq-av svg{width:100%;height:100%;object-fit:cover;display:block}
-      .hc-sq-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+      .hc-sq-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
       .hc-sq-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
-      .hc-sq-name{font-size:12px;font-weight:700;letter-spacing:.07em;color:#e8fff4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
+      .hc-sq-name{font-size:12px;font-weight:700;letter-spacing:.08em;color:#e8fff4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
       .hc-sq-tag{font-size:10px;font-weight:700;letter-spacing:.06em;padding:1px 4px;border-radius:2px;background:rgba(134,255,190,0.14);color:#86ffbe;flex-shrink:0}
       .hc-sq-tag.dead{background:rgba(255,77,102,0.2);color:#ff6b81}
       .hc-sq-hp-row{display:flex;align-items:center;gap:6px}
       .hc-sq-bar{flex:1;height:5px;background:rgba(255,255,255,0.12);border-radius:2px;overflow:hidden}
       .hc-sq-bar i{display:block;height:100%;transition:width .15s linear}
-      .hc-sq-hp-txt{font-size:11px;font-weight:700;color:#b8e8d4;min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
+      .hc-sq-hp-txt{font-size:11px;font-weight:700;color:#b8e8d4;min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
     `;
     document.head.appendChild(st);
   }
 
   function updateSquadSidePanel(lv) {
-    if (!inCoopMatch || !lv || peers.size === 0) {
+    if (!inCoopMatch || !lv) {
       if (squadPanelEl) { squadPanelEl.remove(); squadPanelEl = null; lastSquadSig = ''; }
       return;
     }
@@ -2231,12 +2233,35 @@
     const myFloor = lv.depth || 1;
     const pt = isPt();
     const shop = window.__HC_SHOP;
-    const list = Array.from(peers.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const byId = new Map();
+    for (const p of peers.values()) byId.set(p.id, p);
+    if (currentRoom && Array.isArray(currentRoom.players)) {
+      for (const pl of currentRoom.players) {
+        if (!pl?.id || pl.id === myId || byId.has(pl.id)) continue;
+        const st = pl.state || {};
+        byId.set(pl.id, {
+          id: pl.id,
+          name: pl.name || st.name || 'ALLY',
+          skin: st.skin || pl.skin || 'rin_classic',
+          hp: st.hp ?? 100,
+          maxHp: st.maxHp ?? 100,
+          alive: st.alive !== false,
+          floor: st.floor || myFloor
+        });
+      }
+    }
+    const list = Array.from(byId.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     const sig = list.map((p) => `${p.id}|${p.name}|${p.skin}|${Math.round(p.hp ?? 100)}|${Math.round(p.maxHp ?? 100)}|${p.alive !== false}|${p.floor || myFloor}`).join(';') + `|${myFloor}|${pt}`;
     if (sig === lastSquadSig) return;
     lastSquadSig = sig;
 
-    squadPanelEl.innerHTML = list.map((p) => {
+    const hdrHtml = `<div class="hc-sq-hdr">${pt ? 'ESQUADRÃO' : 'SQUAD'} · ${list.length + 1}/4</div>`;
+    if (list.length === 0) {
+      squadPanelEl.innerHTML = `${hdrHtml}<div class="hc-sq-card empty">${pt ? 'AGUARDANDO ALIADOS...' : 'WAITING FOR TEAMMATES...'}</div>`;
+      return;
+    }
+
+    squadPanelEl.innerHTML = hdrHtml + list.map((p) => {
       const skinId = p.skin || 'rin_classic';
       const sk = shop?.getSkinById?.(skinId);
       const prev = shop?.getSkinPreview?.(skinId);
