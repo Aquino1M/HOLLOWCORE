@@ -21,6 +21,7 @@
 
     // Main / Pause / End Buttons & Headers
     'DESCEND': 'DESCER',
+    'DESCEND (SOLO)': 'DESCER (SOLO)',
     'CO-OP (4P)': 'COOP (4 JOGADORES)',
     'MULTIPLAYER · UP TO 4 PLAYERS': 'MULTIPLAYER · ATÉ 4 JOGADORES',
     'CO-OP ROOMS': 'SALAS COOP',
