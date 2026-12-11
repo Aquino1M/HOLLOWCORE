@@ -853,23 +853,17 @@
       if (ico) {
         ico.querySelectorAll('img, svg.hud-ico3d').forEach((n) => n.remove());
         if (item) {
-          if (item.nativeIcon) {
-            const img1 = document.createElement('img');
-            img1.src = item.nativeIcon;
-            img1.alt = '';
-            img1.draggable = false;
-            const img2 = document.createElement('img');
-            img2.className = 'lit';
-            img2.src = item.nativeIcon;
-            img2.alt = '';
-            img2.draggable = false;
-            ico.prepend(img1, img2);
-          } else {
-            const wrap = document.createElement('div');
-            wrap.innerHTML = (POWER_ICONS[item.id] || '').replace('class="ico3d"', 'class="ico3d hud-ico3d"');
-            const svg = wrap.firstElementChild;
-            if (svg) ico.prepend(svg);
-          }
+          const iconSrc = item.nativeIcon || `./assets/ui/powers/${item.id}.webp`;
+          const img1 = document.createElement('img');
+          img1.src = iconSrc;
+          img1.alt = '';
+          img1.draggable = false;
+          const img2 = document.createElement('img');
+          img2.className = 'lit';
+          img2.src = iconSrc;
+          img2.alt = '';
+          img2.draggable = false;
+          ico.prepend(img1, img2);
         }
       }
     });
