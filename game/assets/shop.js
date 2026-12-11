@@ -324,6 +324,7 @@
       return {
         credits: Number.isFinite(raw.credits) ? Math.max(0, Math.floor(raw.credits)) : 500,
         bestScore: Number.isFinite(raw.bestScore) ? Math.max(0, Math.floor(raw.bestScore)) : 0,
+        bestFloor: Number.isFinite(raw.bestFloor) ? Math.max(0, Math.floor(raw.bestFloor)) : 0,
         owned,
         slots,
         ownedSkins,
@@ -337,6 +338,7 @@
     return {
       credits: 500,
       bestScore: 0,
+      bestFloor: 0,
       owned: baseOwned,
       slots: [...DEFAULT_SLOTS],
       ownedSkins: ['rin_classic'],
@@ -1032,10 +1034,14 @@
 
   function bankFloorClear(floor, score) {
     const fl = Math.max(1, Math.floor(Number(floor) || 1));
+    const sc = Math.max(0, Math.round(score || 0));
+    if (fl > (state.bestFloor || 0)) state.bestFloor = fl;
+    if (sc > (state.bestScore || 0)) state.bestScore = sc;
     if (fl <= runBankedFloor) {
+      saveState();
+      refreshTitleMeta();
       return { added: 0, totalBanked: runBankedCredits, credits: state.credits };
     }
-    const sc = Math.max(0, Math.round(score || 0));
     const targetBank = Math.round(sc / 10) + fl * 30;
     const delta = Math.max(30, targetBank - runBankedCredits);
     runBankedFloor = fl;
@@ -1048,8 +1054,10 @@
 
   function recordRun(score, won, floors) {
     const sc = Math.max(0, Math.round(score || 0));
+    const fl = Math.max(0, Math.floor(floors || 0));
     const isNewRecord = sc > state.bestScore;
     if (isNewRecord) state.bestScore = sc;
+    if (fl > (state.bestFloor || 0)) state.bestFloor = fl;
     const totalEarned = Math.max(50, Math.round(sc / 10)) + (won ? 500 : (floors || 1) * 30);
     const remaining = Math.max(0, totalEarned - runBankedCredits);
     state.credits += remaining;
@@ -1057,7 +1065,7 @@
     runBankedCredits = 0;
     runBankedFloor = 0;
     saveState();
-    lastRunResult = { score: sc, bestScore: state.bestScore, isNewRecord, earned, credits: state.credits };
+    lastRunResult = { score: sc, bestScore: state.bestScore, bestFloor: state.bestFloor || 0, isNewRecord, earned, credits: state.credits };
     refreshTitleMeta();
     return lastRunResult;
   }
@@ -1492,6 +1500,227 @@
     }
   }
 
+  const RK_SB_URL = 'https://dpykskkpgskccpydzotm.supabase.co';
+  const RK_SB_KEY = 'sb_publishable_iFKHvaNLMyMC0YdrbmqOGQ_iE_Lkbpl';
+
+  function ensureRankingsStyles() {
+    if (document.getElementById('hc-rankings-css')) return;
+    const st = document.createElement('style');
+    st.id = 'hc-rankings-css';
+    st.textContent = `
+      #rankings .rk-body{width:min(880px,92vw);max-height:56vh;overflow-y:auto;padding-right:4px;margin:6px 0 14px}
+      #rankings .rk-tbl{width:100%;border-collapse:collapse;font-family:var(--mono,monospace);font-size:12px}
+      #rankings .rk-tbl th{padding:8px 10px;text-align:left;font-size:10px;letter-spacing:.14em;color:#7fb49e;border-bottom:1px solid rgba(134,255,190,.28);text-transform:uppercase;position:sticky;top:0;background:rgba(4,14,13,.96);z-index:2}
+      #rankings .rk-tbl th.num,#rankings .rk-tbl td.num{text-align:right}
+      #rankings .rk-row{border-bottom:1px solid rgba(134,255,190,.12);background:rgba(6,18,16,.72);transition:background .15s}
+      #rankings .rk-row:hover{background:rgba(12,34,30,.88)}
+      #rankings .rk-row.me{background:rgba(18,52,44,.75);border-left:2px solid #86ffbe}
+      #rankings .rk-row td{padding:8px 10px;vertical-align:middle;color:#dff9ee}
+      #rankings .rk-pos{font-weight:700;letter-spacing:.08em;color:#86ffbe;width:48px}
+      #rankings .rk-pos.p1{color:#ffd24d}
+      #rankings .rk-pos.p2{color:#d8e6f2}
+      #rankings .rk-pos.p3{color:#e69b66}
+      #rankings .rk-user{display:flex;align-items:center;gap:10px}
+      #rankings .rk-av{width:34px;height:34px;border-radius:4px;overflow:hidden;border:1.5px solid rgba(134,255,190,.45);background:rgba(8,22,20,.95);flex-shrink:0}
+      #rankings .rk-av img,#rankings .rk-av svg{width:100%;height:100%;object-fit:cover;display:block}
+      #rankings .rk-nm{font-weight:700;letter-spacing:.06em;color:#f0fff8;text-transform:uppercase}
+      #rankings .rk-sub{font-size:10px;color:#86c2ab;letter-spacing:.08em}
+      #rankings .rk-you{margin-left:6px;padding:1px 5px;font-size:9px;border:1px solid rgba(134,255,190,.6);color:#86ffbe;border-radius:2px}
+      #rankings .rk-floor{display:inline-block;padding:2px 8px;border:1px solid rgba(134,255,190,.32);background:rgba(134,255,190,.09);color:#86ffbe;font-weight:700;letter-spacing:.08em;border-radius:3px}
+      #rankings .rk-score{font-weight:700;font-size:13px;letter-spacing:.08em;color:#ffffff;font-variant-numeric:tabular-nums}
+      #rankings .rk-refresh{padding:4px 10px;background:rgba(134,255,190,.12);border:1px solid rgba(134,255,190,.42);color:#86ffbe;font-family:var(--mono,monospace);font-size:10px;font-weight:700;letter-spacing:.12em;cursor:pointer;text-transform:uppercase}
+      #rankings .rk-refresh:hover{background:rgba(134,255,190,.24)}
+      #rankings .rk-msg{padding:24px;text-align:center;color:#86c2ab;letter-spacing:.1em;font-size:12px}
+    `;
+    document.head.appendChild(st);
+  }
+
+  async function syncGuestRankingIfNeeded() {
+    const vjHandle = window.__HC_VJ?.getPlayer?.()?.handle || '';
+    if (vjHandle) {
+      window.__HC_VJ?.syncCloudSave?.();
+      return;
+    }
+    if ((state.bestScore || 0) <= 0 && (state.bestFloor || 0) <= 0) return;
+    let nick = '';
+    try { nick = localStorage.getItem('hollowcore.coop.nick') || localStorage.getItem('hollowcore.coopName') || ''; } catch {}
+    nick = String(nick || 'OPERATIVO').trim().slice(0, 16) || 'OPERATIVO';
+    const guestKey = 'guest_' + nick.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    try {
+      await fetch(`${RK_SB_URL}/rest/v1/hc_saves?on_conflict=vj_handle`, {
+        method: 'POST',
+        headers: {
+          apikey: RK_SB_KEY,
+          Authorization: `Bearer ${RK_SB_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({
+          vj_handle: guestKey,
+          save_data: exportSave(),
+          credits: Number(state.credits) || 500,
+          best_score: Number(state.bestScore) || 0,
+          updated_at: new Date().toISOString()
+        })
+      });
+    } catch {}
+  }
+
+  async function renderRankings(rootEl, onSound) {
+    const container = rootEl || document.querySelector('#rankings');
+    if (!container) return;
+    ensureRankingsStyles();
+    const pt = isPt();
+    const bar = container.querySelector('.rk-bar');
+    const body = container.querySelector('.rk-body');
+    const ey = container.querySelector('.eyebrow');
+    const hd = container.querySelector('.head');
+    if (ey) ey.textContent = pt ? 'PLACAR GLOBAL · SUPABASE' : 'GLOBAL LEADERBOARD · SUPABASE';
+    if (hd) hd.textContent = 'RANKINGS';
+
+    const myVj = window.__HC_VJ?.getPlayer?.() || null;
+    const myHandle = myVj?.handle || '';
+    let myNick = myVj?.name || myVj?.handle || '';
+    if (!myNick) {
+      try { myNick = localStorage.getItem('hollowcore.coop.nick') || 'OPERATIVO'; } catch { myNick = 'OPERATIVO'; }
+    }
+    const myGuestKey = 'guest_' + String(myNick).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+
+    if (bar) {
+      bar.innerHTML = `
+        <span>${pt ? 'SEU RECORDE' : 'YOUR BEST'}: <b>${String(state.bestScore || 0).padStart(6, '0')}</b></span>
+        <span>${pt ? 'SEU ANDAR MÁX' : 'MAX FLOOR'}: <b>B${state.bestFloor || 0}</b></span>
+        <button type="button" class="rk-refresh">${pt ? 'ATUALIZAR' : 'REFRESH'}</button>
+      `;
+      bar.querySelector('.rk-refresh')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onSound?.('ui_tap');
+        renderRankings(container, onSound);
+      });
+    }
+    if (body) {
+      body.innerHTML = `<div class="rk-msg">${pt ? 'CARREGANDO RANKINGS...' : 'LOADING RANKINGS...'}</div>`;
+    }
+
+    await syncGuestRankingIfNeeded();
+
+    let saves = [];
+    let accounts = [];
+    try {
+      const [r1, r2] = await Promise.all([
+        fetch(`${RK_SB_URL}/rest/v1/hc_saves?select=vj_handle,best_score,save_data,updated_at&order=best_score.desc&limit=100`, {
+          headers: { apikey: RK_SB_KEY, Authorization: `Bearer ${RK_SB_KEY}` },
+          cache: 'no-store'
+        }),
+        fetch(`${RK_SB_URL}/rest/v1/hc_accounts?select=vj_handle,display_name,level&limit=100`, {
+          headers: { apikey: RK_SB_KEY, Authorization: `Bearer ${RK_SB_KEY}` },
+          cache: 'no-store'
+        })
+      ]);
+      if (r1.ok) saves = await r1.json();
+      if (r2.ok) accounts = await r2.json();
+    } catch {}
+
+    const accByHandle = new Map();
+    for (const a of (Array.isArray(accounts) ? accounts : [])) {
+      if (a?.vj_handle) accByHandle.set(a.vj_handle, a);
+    }
+
+    const rowsByKey = new Map();
+    for (const s of (Array.isArray(saves) ? saves : [])) {
+      if (!s?.vj_handle) continue;
+      const sd = s.save_data || {};
+      const acc = accByHandle.get(s.vj_handle);
+      const isGuestRow = s.vj_handle.startsWith('guest_');
+      const dispName = acc?.display_name || sd.coopName || (isGuestRow ? s.vj_handle.replace(/^guest_/, '') : s.vj_handle);
+      rowsByKey.set(s.vj_handle, {
+        key: s.vj_handle,
+        name: dispName,
+        sub: isGuestRow ? 'OPERATIVO' : `@${s.vj_handle}${acc?.level ? ` · NV ${acc.level}` : ''}`,
+        score: Math.max(0, Math.round(Number(s.best_score ?? sd.bestScore ?? 0))),
+        floor: Math.max(0, Math.floor(Number(sd.bestFloor ?? 0))),
+        skin: sd.activeSkin || 'rin_classic',
+        isMe: (myHandle && s.vj_handle === myHandle) || (!myHandle && s.vj_handle === myGuestKey)
+      });
+    }
+
+    // Include accounts without save row yet
+    for (const [h, acc] of accByHandle) {
+      if (rowsByKey.has(h)) continue;
+      rowsByKey.set(h, {
+        key: h,
+        name: acc.display_name || h,
+        sub: `@${h}${acc.level ? ` · NV ${acc.level}` : ''}`,
+        score: 0,
+        floor: 0,
+        skin: 'rin_classic',
+        isMe: myHandle === h
+      });
+    }
+
+    // Always ensure local player appears in list
+    const selfKey = myHandle || myGuestKey;
+    const prevSelf = rowsByKey.get(selfKey);
+    rowsByKey.set(selfKey, {
+      key: selfKey,
+      name: prevSelf?.name || myNick,
+      sub: myHandle ? `@${myHandle}${myVj?.level ? ` · NV ${myVj.level}` : ''}` : 'OPERATIVO',
+      score: Math.max(prevSelf?.score || 0, state.bestScore || 0),
+      floor: Math.max(prevSelf?.floor || 0, state.bestFloor || 0),
+      skin: state.activeSkin || prevSelf?.skin || 'rin_classic',
+      isMe: true
+    });
+
+    const list = Array.from(rowsByKey.values()).sort((a, b) => (b.score - a.score) || (b.floor - a.floor) || a.name.localeCompare(b.name));
+
+    if (!body) return;
+    if (!list.length) {
+      body.innerHTML = `<div class="rk-msg">${pt ? 'NENHUM REGISTRO ENCONTRADO AINDA.' : 'NO RECORDS YET.'}</div>`;
+      return;
+    }
+
+    const htmlRows = list.map((r, idx) => {
+      const pos = idx + 1;
+      const posCls = pos === 1 ? 'p1' : pos === 2 ? 'p2' : pos === 3 ? 'p3' : '';
+      const sk = SKINS.find((s) => s.id === r.skin) || SKINS[0];
+      const prev = sk?.art || SKIN_3D_PREVIEWS[r.skin] || SKIN_ICONS[r.skin] || SKIN_ICONS.rin_classic;
+      const avHtml = prev && prev.trim().startsWith('<svg')
+        ? prev
+        : `<img src="${escTitle(prev || './assets/skins/rin_classic.webp')}" alt="">`;
+      const floorTxt = r.floor > 0 ? `B${r.floor}` : '—';
+      return `
+        <tr class="rk-row${r.isMe ? ' me' : ''}">
+          <td class="rk-pos ${posCls}">#${pos}</td>
+          <td>
+            <div class="rk-user">
+              <div class="rk-av" style="border-color:${sk?.portraitGlow || 'rgba(134,255,190,.45)'}">${avHtml}</div>
+              <div>
+                <div class="rk-nm">${escTitle(r.name)}${r.isMe ? `<span class="rk-you">${pt ? 'VOCÊ' : 'YOU'}</span>` : ''}</div>
+                <div class="rk-sub">${escTitle(r.sub)}</div>
+              </div>
+            </div>
+          </td>
+          <td class="num"><span class="rk-floor">${floorTxt}</span></td>
+          <td class="num"><span class="rk-score">${String(r.score).padStart(6, '0')}</span></td>
+        </tr>
+      `;
+    }).join('');
+
+    body.innerHTML = `
+      <table class="rk-tbl">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>${pt ? 'JOGADOR' : 'PLAYER'}</th>
+            <th class="num">${pt ? 'ANDAR MÁXIMO' : 'MAX FLOOR'}</th>
+            <th class="num">${pt ? 'PONTOS' : 'SCORE'}</th>
+          </tr>
+        </thead>
+        <tbody>${htmlRows}</tbody>
+      </table>
+    `;
+  }
+
   window.__HC_SHOP = {
     ITEMS,
     SKINS,
@@ -1535,6 +1764,7 @@
     importSave,
     refreshTitleMeta,
     renderShop,
-    renderInventory
+    renderInventory,
+    renderRankings
   };
 })();

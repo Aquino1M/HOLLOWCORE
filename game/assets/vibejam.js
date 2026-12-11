@@ -172,6 +172,7 @@
       ...cloud,
       credits: Math.max(cloud.credits ?? 500, local.credits ?? 500),
       bestScore: Math.max(cloud.bestScore ?? 0, local.bestScore ?? 0),
+      bestFloor: Math.max(cloud.bestFloor ?? 0, local.bestFloor ?? 0),
       owned,
       ownedSkins,
       slots: Array.isArray(cloud.slots) && cloud.slots.length === 3 ? cloud.slots : local.slots,
