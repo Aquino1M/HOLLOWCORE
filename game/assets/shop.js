@@ -1360,9 +1360,9 @@
       tabs.style.marginBottom = '14px';
       invBody.prepend(tabs);
     }
+    const isLoadoutTab = invTab !== 'skins';
     tabs.innerHTML = `
-      <button type="button" class="shop-tab ${invTab === 'slots' ? 'on' : ''}" data-itab="slots">${pt ? 'SLOTS DA MISSÃO' : 'MISSION SLOTS'}</button>
-      <button type="button" class="shop-tab ${invTab === 'powers' ? 'on' : ''}" data-itab="powers">${pt ? 'PODERES ADQUIRIDOS' : 'OWNED POWERS'} (${state.owned.length})</button>
+      <button type="button" class="shop-tab ${isLoadoutTab ? 'on' : ''}" data-itab="slots">${pt ? 'SLOTS E PODERES' : 'SLOTS & POWERS'} (${state.owned.length})</button>
       <button type="button" class="shop-tab ${invTab === 'skins' ? 'on' : ''}" data-itab="skins">${pt ? 'SKINS' : 'SKINS'} (${state.ownedSkins.length})</button>
     `;
     tabs.querySelectorAll('.shop-tab').forEach((btn) => {
@@ -1376,46 +1376,31 @@
 
     const secTitles = Array.from(invBody.querySelectorAll('.inv-sec-title'));
     const setShow = (el, show) => { if (el) el.style.display = show ? '' : 'none'; };
-    setShow(secTitles[0], false);
-    setShow(slotsWrap, invTab === 'slots');
-    setShow(hintEl, invTab === 'slots' || invTab === 'powers');
-    setShow(secTitles[1], false);
-    setShow(powersWrap, invTab === 'powers');
-    setShow(secTitles[2], false);
+    setShow(secTitles[0], isLoadoutTab);
+    setShow(slotsWrap, isLoadoutTab);
+    setShow(hintEl, isLoadoutTab);
+    setShow(secTitles[1], isLoadoutTab);
+    setShow(powersWrap, isLoadoutTab);
+    setShow(secTitles[2], invTab === 'skins');
     setShow(skinsWrap, invTab === 'skins');
 
     const slotDescPt = ['Recarga 6s', 'Recarga 9s', 'Ultimate (+50% poder)'];
     const slotDescEn = ['6s Cooldown', '9s Cooldown', 'Ultimate (+50% power)'];
 
-    if (hintEl) {
-      if (invTab === 'slots') {
-        hintEl.innerHTML = pt
-          ? `SLOT SELECIONADO: <b>TECLA ${SLOT_KEYS[selectedSlot]}</b> (${slotDescPt[selectedSlot]}) · Use a aba <b>PODERES ADQUIRIDOS</b> para trocar <button type="button" class="inv-reset-btn">RESTAURAR PADRÃO</button>`
-          : `SELECTED SLOT: <b>KEY ${SLOT_KEYS[selectedSlot]}</b> (${slotDescEn[selectedSlot]}) · Open <b>OWNED POWERS</b> tab to swap <button type="button" class="inv-reset-btn">RESET DEFAULTS</button>`;
-        const rst = hintEl.querySelector('.inv-reset-btn');
-        if (rst) {
-          rst.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            state.slots = [...DEFAULT_SLOTS];
-            saveState();
-            syncHudSkills();
-            refreshTitleMeta();
-            onSound?.('ui_ok');
-            renderInventory(container, onSound);
-          });
-        }
-      } else if (invTab === 'powers') {
-        const slotPills = SLOT_KEYS.map((k, idx) =>
-          `<button type="button" class="inv-reset-btn${selectedSlot === idx ? ' on' : ''}" data-pickslot="${idx}" style="${selectedSlot === idx ? 'background:#86ffbe;color:#051410;border-color:#86ffbe;font-weight:700;' : ''}">${pt ? 'TECLA' : 'KEY'} [${k}]</button>`
-        ).join(' ');
-        hintEl.innerHTML = `${pt ? 'EQUIPAR NO SLOT:' : 'BIND TO SLOT:'} ${slotPills}`;
-        hintEl.querySelectorAll('[data-pickslot]').forEach((b) => {
-          b.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            selectedSlot = Number(b.dataset.pickslot) || 0;
-            onSound?.('ui_tap');
-            renderInventory(container, onSound);
-          });
+    if (hintEl && isLoadoutTab) {
+      hintEl.innerHTML = pt
+        ? `SLOT SELECIONADO: <b>TECLA ${SLOT_KEYS[selectedSlot]}</b> (${slotDescPt[selectedSlot]}) · Clique em um poder abaixo para equipar <button type="button" class="inv-reset-btn">RESTAURAR PADRÃO</button>`
+        : `SELECTED SLOT: <b>KEY ${SLOT_KEYS[selectedSlot]}</b> (${slotDescEn[selectedSlot]}) · Click any power below to equip <button type="button" class="inv-reset-btn">RESET DEFAULTS</button>`;
+      const rst = hintEl.querySelector('.inv-reset-btn');
+      if (rst) {
+        rst.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          state.slots = [...DEFAULT_SLOTS];
+          saveState();
+          syncHudSkills();
+          refreshTitleMeta();
+          onSound?.('ui_ok');
+          renderInventory(container, onSound);
         });
       }
     }
