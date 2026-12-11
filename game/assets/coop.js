@@ -825,7 +825,7 @@
         p._rollActive = false;
         if (p.roll < 0 || p.roll >= 0.85) p.roll = -1;
       }
-      p.alive = s.alive !== false;
+      p.alive = (performance.now() - (p._revivedAt || 0) < 1200) ? true : (s.alive !== false);
       p.paused = !!s.paused;
       p.floor = s.floor || p.floor;
       if (typeof s.ping === 'number') p.ping = s.ping;
@@ -931,6 +931,7 @@
       case 'peer_fire':
       case 'peer_hit_foe':
       case 'peer_skill':
+      case 'revive_peer':
         if (inCoopMatch) {
           if (msg.type === 'world_snap') {
             for (let i = pendingEvents.length - 1; i >= 0; i--) {
@@ -1177,12 +1178,17 @@
 
   let squadPanelEl = null;
   let lastSquadSig = '';
+  let reviveTagEl = null;
+  let lastReviveSig = '';
+  const REVIVE_RANGE = 3.6;
+  const AUTO_RESPAWN_SEC = 18;
 
   function clearNameplates() {
     for (const el of plateEls.values()) el.remove();
     plateEls.clear();
     if (netHudEl) { netHudEl.remove(); netHudEl = null; }
     if (squadPanelEl) { squadPanelEl.remove(); squadPanelEl = null; lastSquadSig = ''; }
+    if (reviveTagEl) { reviveTagEl.remove(); reviveTagEl = null; lastReviveSig = ''; }
     setTabVisible(false);
     if (tabEl) { tabEl.remove(); tabEl = null; }
   }
@@ -2000,30 +2006,161 @@
     return false;
   }
 
+  function getNearestDownedPeer(lv, maxDist = REVIVE_RANGE) {
+    if (!inCoopMatch || !lv?.player?.alive) return null;
+    const lp = lv.player, f = lv.depth || 1;
+    let best = null, bestD = maxDist;
+    for (const p of peers.values()) {
+      if (p.alive || p.floor !== f) continue;
+      const d = Math.hypot(p.x - lp.x, p.z - lp.z);
+      if (d <= bestD) { bestD = d; best = p; }
+    }
+    return best;
+  }
+
+  function applyLocalRevive(lv, saviorName) {
+    if (!lv?.player) return false;
+    const p = lv.player;
+    const safe = findSafeSpotNear(lv, p.x, p.z);
+    p.alive = true;
+    p.hp = Math.max(Math.round(p.maxHp * 0.7), p.hp || 0);
+    p.x = safe.x;
+    p.z = safe.z;
+    p.vx = 0;
+    p.vz = 0;
+    p.hurtT = 0;
+    p.ghostT = 2.8;
+    respawnTimer = 0;
+    lv.td?.snap?.();
+    lv.mode = 'play';
+    lv.modeT = 0;
+    lv.sfx?.('implant', p.x, p.z, 0.95);
+    lv.fx.glitch?.(p.x, p.z, 1.8, [0.4, 1.5, 1.0], 0.55);
+    lv.fx.sparks?.(p.x, 0.9, p.z, 0, 1, 0, 10, 6.5, 1.2, [0.4, 2.2, 1.3]);
+    sendAccum = SEND_INTERVAL;
+    lastSentState = null;
+    const pt = isPt();
+    lv.events?.push?.({
+      type: 'banner',
+      title: saviorName
+        ? (pt ? `REVIVIDO POR ${String(saviorName).toUpperCase()}` : `REVIVED BY ${String(saviorName).toUpperCase()}`)
+        : (pt ? 'RENASCIDO' : 'RESPAWNED'),
+      tone: 'ok',
+      sub: pt ? 'DE VOLTA AO COMBATE' : 'BACK IN ACTION'
+    });
+    return true;
+  }
+
+  function tryReviveNearest(lv = lastLvRef) {
+    if (!inCoopMatch || !lv?.player?.alive || isLocalPaused()) return false;
+    const target = getNearestDownedPeer(lv, REVIVE_RANGE);
+    if (!target) return false;
+    const lp = lv.player;
+    target._revivedAt = performance.now();
+    target.alive = true;
+    target.hp = Math.round((target.maxHp || 100) * 0.7);
+    lv.sfx?.('implant', target.x, target.z, 0.9);
+    lv.fx.glitch?.(target.x, target.z, 1.6, [0.4, 1.5, 1.0], 0.5);
+    lv.fx.sparks?.(target.x, 0.9, target.z, 0, 1, 0, 10, 6.5, 1.2, [0.4, 2.2, 1.3]);
+    sendGameMsg({
+      type: 'revive_peer',
+      targetId: target.id,
+      by: myId,
+      byName: nickname,
+      x: r2(lp.x), z: r2(lp.z),
+      floor: lv.depth || 1
+    });
+    const pt = isPt();
+    lv.events?.push?.({
+      type: 'pickup',
+      text: pt ? `REVIVEU ${target.name}!` : `REVIVED ${target.name}!`
+    });
+    updateReviveTag(lv);
+    return true;
+  }
+
+  function ensureReviveTagStyles() {
+    if (document.getElementById('hc-coop-revive-css')) return;
+    const st = document.createElement('style');
+    st.id = 'hc-coop-revive-css';
+    st.textContent = `
+      @keyframes hcRevPulse{0%,100%{transform:translateX(-50%) scale(1);box-shadow:0 0 18px rgba(110,255,190,.35)}50%{transform:translateX(-50%) scale(1.03);box-shadow:0 0 26px rgba(110,255,190,.62)}}
+      #coop-revive-tag{position:fixed;left:50%;bottom:138px;transform:translateX(-50%);z-index:26;display:none;align-items:center;gap:10px;padding:9px 16px;background:rgba(4,18,15,0.94);border:1.5px solid #6effbe;border-radius:4px;color:#e8fff4;font-family:var(--mono,'Share Tech Mono',monospace);font-size:13px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;pointer-events:auto;cursor:pointer;animation:hcRevPulse 1.15s ease-in-out infinite;white-space:nowrap}
+      #coop-revive-tag.wait{border-color:#ffd24d;color:#ffe699;animation:none;pointer-events:none;box-shadow:0 4px 18px rgba(0,0,0,.6)}
+      #coop-revive-tag kbd{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 6px;border-radius:3px;background:#6effbe;color:#03120e;font-weight:900;font-size:14px;box-shadow:0 0 10px rgba(110,255,190,.65)}
+      #coop-revive-tag b{color:#6effbe}
+      .coop-plate .cp-rev{display:none;margin-top:3px;padding:2px 7px;border-radius:3px;background:rgba(6,28,22,0.95);border:1px solid #6effbe;color:#6effbe;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;box-shadow:0 0 10px rgba(110,255,190,.4)}
+      .coop-plate .cp-rev.on{display:inline-block}
+      .coop-plate .cp-rev.far{border-color:#ff7b8e;color:#ff9aa8;background:rgba(28,8,12,0.9);box-shadow:none}
+    `;
+    document.head.appendChild(st);
+  }
+
+  function updateReviveTag(lv) {
+    if (!inCoopMatch || !lv?.player) {
+      if (reviveTagEl) { reviveTagEl.remove(); reviveTagEl = null; lastReviveSig = ''; }
+      return;
+    }
+    ensureReviveTagStyles();
+    const root = ensurePlatesRoot();
+    if (!reviveTagEl || !root.contains(reviveTagEl)) {
+      reviveTagEl = document.createElement('div');
+      reviveTagEl.id = 'coop-revive-tag';
+      reviveTagEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        tryReviveNearest(lastLvRef);
+      });
+      root.appendChild(reviveTagEl);
+      lastReviveSig = '';
+    }
+    const pt = isPt();
+    const lp = lv.player;
+    let sig = 'off';
+    let html = '';
+    let waitMode = false;
+
+    if (!lp.alive && hasLivingTeammate(lv)) {
+      const sec = Math.max(1, Math.ceil(AUTO_RESPAWN_SEC - respawnTimer));
+      sig = `wait:${sec}:${pt}`;
+      waitMode = true;
+      html = pt
+        ? `ABATIDO · AGUARDE UM AMIGO APERTAR [G] PARA REVIVER (${sec}s)`
+        : `DOWN · WAIT FOR A TEAMMATE TO PRESS [G] TO REVIVE (${sec}s)`;
+    } else if (lp.alive && !isLocalPaused()) {
+      const near = getNearestDownedPeer(lv, REVIVE_RANGE);
+      if (near) {
+        sig = `near:${near.id}:${near.name}:${pt}`;
+        html = pt
+          ? `<kbd>G</kbd><span>APERTE <b>G</b> PARA REVIVER <strong>${escHtml(near.name)}</strong></span>`
+          : `<kbd>G</kbd><span>PRESS <b>G</b> TO REVIVE <strong>${escHtml(near.name)}</strong></span>`;
+      }
+    }
+
+    if (sig === lastReviveSig) return;
+    lastReviveSig = sig;
+    if (sig === 'off') {
+      reviveTagEl.style.display = 'none';
+      return;
+    }
+    reviveTagEl.className = waitMode ? 'wait' : '';
+    reviveTagEl.innerHTML = html;
+    reviveTagEl.style.display = 'flex';
+  }
+
   function tick(lv, dt) {
     if (!inCoopMatch || !lv || !lv.player) return;
     lastLvRef = lv;
 
     if (!lv.player.alive && hasLivingTeammate(lv)) {
       respawnTimer += dt;
-      if (respawnTimer >= 5.5) {
+      if (respawnTimer >= AUTO_RESPAWN_SEC) {
         respawnTimer = 0;
         const alivePeer = Array.from(peers.values()).find((p) => p.alive && p.floor === (lv.depth || 1));
         if (alivePeer) {
           const safe = findSafeSpotNear(lv, alivePeer.x, alivePeer.z);
-          lv.player.alive = true;
-          lv.player.hp = Math.round(lv.player.maxHp * 0.65);
           lv.player.x = safe.x;
           lv.player.z = safe.z;
-          lv.player.vx = 0;
-          lv.player.vz = 0;
-          lv.player.ghostT = 2.5;
-          lv.td?.snap?.();
-          lv.mode = 'play';
-          lv.modeT = 0;
-          lv.sfx?.('implant', lv.player.x, lv.player.z, 0.9);
-          lv.fx.glitch?.(lv.player.x, lv.player.z, 1.8, [0.4, 1.5, 1.0], 0.5);
-          lv.events.push({ type: 'banner', title: isPt() ? 'RENASCIDO' : 'RESPAWNED', tone: 'ok', sub: isPt() ? 'ESQUADRÃO ATIVO' : 'SQUAD ACTIVE' });
+          applyLocalRevive(lv, null);
         }
       }
     } else {
@@ -2207,6 +2344,19 @@
           } finally {
             applyingRemoteDamage = false;
             activeAttackerId = null;
+          }
+        }
+      } else if (ev.type === 'revive_peer') {
+        if (ev.targetId === myId) {
+          if (!lv.player.alive) applyLocalRevive(lv, ev.byName);
+        } else if (ev.targetId) {
+          const pr = peers.get(ev.targetId);
+          if (pr) {
+            pr._revivedAt = performance.now();
+            pr.alive = true;
+            pr.hp = Math.round((pr.maxHp || 100) * 0.7);
+            lv.fx.glitch?.(pr.x, pr.z, 1.5, [0.4, 1.5, 1.0], 0.45);
+            lv.sfx?.('implant', pr.x, pr.z, 0.65);
           }
         }
       } else if (ev.type === 'peer_skill') {
@@ -2423,18 +2573,19 @@
     const root = ensurePlatesRoot();
     updateNetHud();
     updateSquadSidePanel(lv);
+    updateReviveTag(lv);
     const myFloor = lv.depth || 1;
     const shop = window.__HC_SHOP;
     const seen = new Set();
 
-    const renderPlate = (key, name, hp, maxHp, alive, x, z, skinId, isSelf, isPaused = false) => {
+    const renderPlate = (key, name, hp, maxHp, alive, x, z, skinId, isSelf, isPaused = false, reviveState = '') => {
       seen.add(key);
       const pos = td.screenOf(x, 2.35, z);
       let el = plateEls.get(key);
       if (!el) {
         el = document.createElement('div');
         el.className = 'coop-plate' + (isSelf ? ' self' : '');
-        el.innerHTML = `<div class="cp-nm"><i class="cp-dot"></i><span></span></div><div class="cp-bar"><b></b></div>`;
+        el.innerHTML = `<div class="cp-nm"><i class="cp-dot"></i><span></span></div><div class="cp-bar"><b></b></div><div class="cp-rev"></div>`;
         root.appendChild(el);
         plateEls.set(key, el);
       }
@@ -2449,21 +2600,37 @@
       el.style.transform = `translate(${Math.round(pos.x)}px, ${Math.round(pos.y)}px) translate(-50%, -100%)`;
       el.querySelector('.cp-dot').style.background = isPaused ? '#ffd24d' : col;
       const downTxt = isSelf && respawnTimer > 0
-        ? `${name} (${Math.ceil(5.5 - respawnTimer)}s)`
+        ? `${name} (${Math.ceil(AUTO_RESPAWN_SEC - respawnTimer)}s)`
         : `${name} (${isPt() ? 'ABATIDO' : 'DOWN'})`;
       const aliveTxt = isPaused ? `${name} · ${isPt() ? 'PAUSADO' : 'PAUSED'}` : name;
       el.querySelector('.cp-nm span').textContent = alive ? aliveTxt : downTxt;
       const bar = el.querySelector('.cp-bar b');
       bar.style.width = `${pct}%`;
       bar.style.background = pct > 50 ? '#6effbe' : pct > 25 ? '#ffd24d' : '#ff4d66';
+      const revEl = el.querySelector('.cp-rev');
+      if (revEl) {
+        if (!alive && !isSelf && reviveState) {
+          revEl.className = 'cp-rev on' + (reviveState === 'far' ? ' far' : '');
+          revEl.textContent = reviveState === 'near'
+            ? (isPt() ? '[G] APERTE G PARA REVIVER' : '[G] PRESS G TO REVIVE')
+            : (isPt() ? 'CHEGUE PERTO · APERTE [G]' : 'GET CLOSE · PRESS [G]');
+        } else {
+          revEl.className = 'cp-rev';
+          revEl.textContent = '';
+        }
+      }
     };
 
     const lp = lv.player;
-    renderPlate('self', nickname, lp.hp, lp.maxHp, lp.alive, lp.x, lp.z, getMySkinId(), true, isLocalPaused());
+    renderPlate('self', nickname, lp.hp, lp.maxHp, lp.alive, lp.x, lp.z, getMySkinId(), true, isLocalPaused(), '');
 
     for (const p of peers.values()) {
       if (p.floor !== myFloor) continue;
-      renderPlate(p.id, p.name, p.hp, p.maxHp, p.alive, p.x, p.z, p.skin, false, !!p.paused);
+      let revSt = '';
+      if (!p.alive && lp.alive) {
+        revSt = Math.hypot(p.x - lp.x, p.z - lp.z) <= REVIVE_RANGE ? 'near' : 'far';
+      }
+      renderPlate(p.id, p.name, p.hp, p.maxHp, p.alive, p.x, p.z, p.skin, false, !!p.paused, revSt);
     }
 
     for (const [key, el] of plateEls) {
@@ -2865,9 +3032,14 @@
   }
 
   window.addEventListener?.('keydown', (e) => {
-    if (e.code !== 'Tab' || !inCoopMatch) return;
+    if (!inCoopMatch) return;
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.code === 'KeyG' || e.key === 'g' || e.key === 'G') {
+      if (!e.repeat) tryReviveNearest(lastLvRef);
+      return;
+    }
+    if (e.code !== 'Tab') return;
     e.preventDefault();
     if (!tabOpen) setTabVisible(true);
   });
@@ -2957,6 +3129,7 @@
     drawPeers,
     updateNameplates,
     clearNameplates,
+    reviveNearest: () => tryReviveNearest(lastLvRef),
     getPeerRadarDots(floor) {
       if (!inCoopMatch) return [];
       const shop = window.__HC_SHOP;
