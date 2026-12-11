@@ -165,6 +165,28 @@
         // Left-side subtle dark gradient for crisp menu readability
         float leftShade = smoothstep(0.0, 0.52, vUv.x);
         col = col * mix(0.28, 0.92, leftShade) + dynLight;
+
+        // Failing / dying-battery neon flicker on the framed VibeJam wall poster
+        float pMaskX = smoothstep(0.79, 0.825, uv.x) * (1.0 - smoothstep(0.965, 0.99, uv.x));
+        float pMaskY = smoothstep(0.03, 0.075, uv.y) * (1.0 - smoothstep(0.56, 0.62, uv.y));
+        float pMask = pMaskX * pMaskY;
+
+        float cyc = mod(uTime, 4.2);
+        float flicker = 1.0;
+        if (cyc > 0.35 && cyc < 0.43) flicker = 0.14;
+        else if (cyc > 0.48 && cyc < 0.54) flicker = 0.95;
+        else if (cyc > 0.57 && cyc < 0.72) flicker = 0.08;
+        else if (cyc > 1.85 && cyc < 1.92) flicker = 0.22;
+        else if (cyc > 2.65 && cyc < 2.71) flicker = 0.12;
+        else if (cyc > 2.75 && cyc < 2.83) flicker = 1.18;
+        else if (cyc > 2.87 && cyc < 3.12) flicker = 0.10;
+        else flicker = 0.62 + 0.18 * sin(uTime * 19.0) * sin(uTime * 7.3);
+
+        // Apply dimming/brightening inside the poster + soft neon spill around it
+        float spill = smoothstep(0.32, 0.0, length((uv - vec2(0.89, 0.31)) * vec2(1.4, 0.9)));
+        col = mix(col, col * (0.28 + 0.92 * flicker) + vec3(0.10, 0.06, 0.18) * flicker, pMask);
+        col += vec3(0.05, 0.03, 0.11) * spill * flicker * (1.0 - pMask * 0.5);
+
         gl_FragColor = vec4(col, 1.0);
       }
     `;
