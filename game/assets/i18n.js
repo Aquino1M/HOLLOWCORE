@@ -442,6 +442,8 @@
     });
     window.__HC_SHOP?.refreshTitleMeta();
     window.__HC_SHOP?.syncHudSkills();
+    const sBadge = document.querySelector('#title .hc-season-badge');
+    if (sBadge) sBadge.textContent = currentLang === 'en' ? 'SEASON 1' : 'TEMPORADA 1';
     const rWho = document.querySelector('.hud .radio .who');
     if (rWho && (rWho.textContent === 'OPERATOR' || rWho.textContent === 'OPERADOR')) {
       rWho.textContent = tr('OPERATOR');
@@ -451,6 +453,9 @@
     }
     if (document.querySelector('#inventory.on')) {
       window.__HC_SHOP?.renderInventory();
+    }
+    if (document.querySelector('#rankings.on')) {
+      window.__HC_SHOP?.renderRankings();
     }
     if (document.querySelector('#coop.on')) {
       window.__HC_COOP?.renderCoop();
