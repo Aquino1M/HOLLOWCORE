@@ -1022,12 +1022,40 @@
     syncHudSkills();
   }
 
+  let runBankedCredits = 0;
+  let runBankedFloor = 0;
+
+  function resetRunBank() {
+    runBankedCredits = 0;
+    runBankedFloor = 0;
+  }
+
+  function bankFloorClear(floor, score) {
+    const fl = Math.max(1, Math.floor(Number(floor) || 1));
+    if (fl <= runBankedFloor) {
+      return { added: 0, totalBanked: runBankedCredits, credits: state.credits };
+    }
+    const sc = Math.max(0, Math.round(score || 0));
+    const targetBank = Math.round(sc / 10) + fl * 30;
+    const delta = Math.max(30, targetBank - runBankedCredits);
+    runBankedFloor = fl;
+    runBankedCredits += delta;
+    state.credits += delta;
+    saveState();
+    refreshTitleMeta();
+    return { added: delta, totalBanked: runBankedCredits, credits: state.credits };
+  }
+
   function recordRun(score, won, floors) {
     const sc = Math.max(0, Math.round(score || 0));
     const isNewRecord = sc > state.bestScore;
     if (isNewRecord) state.bestScore = sc;
-    const earned = Math.max(50, Math.round(sc / 10)) + (won ? 500 : (floors || 1) * 30);
-    state.credits += earned;
+    const totalEarned = Math.max(50, Math.round(sc / 10)) + (won ? 500 : (floors || 1) * 30);
+    const remaining = Math.max(0, totalEarned - runBankedCredits);
+    state.credits += remaining;
+    const earned = Math.max(totalEarned, runBankedCredits);
+    runBankedCredits = 0;
+    runBankedFloor = 0;
     saveState();
     lastRunResult = { score: sc, bestScore: state.bestScore, isNewRecord, earned, credits: state.credits };
     refreshTitleMeta();
@@ -1514,6 +1542,8 @@
     clearSlot,
     buyOrEquipSkin,
     applyLoadout,
+    resetRunBank,
+    bankFloorClear,
     recordRun,
     exportSave,
     importSave,

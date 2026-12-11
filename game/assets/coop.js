@@ -73,8 +73,12 @@
   let worldAccum = 0;
   let lastSoundCb = null;
   let onStartMatchCb = null;
+  let onImplantSyncCb = null;
   let onFloorSyncCb = null;
   let onWonSyncCb = null;
+  const implantReadyByFloor = new Map();
+  let waitingImplantFloor = 0;
+  let waitingImplantCb = null;
   let pingTimer = null;
 
   // Authoritative sync state
@@ -924,9 +928,33 @@
         }
         break;
 
+      case 'implant_start':
+        if (inCoopMatch && msg.floor && isGuest() && (lastLvRef?.depth || 1) < msg.floor) {
+          onImplantSyncCb?.(msg.floor);
+        }
+        break;
+
+      case 'implant_ready':
+        if (inCoopMatch && msg.floor && msg.id) {
+          let set = implantReadyByFloor.get(msg.floor);
+          if (!set) { set = new Set(); implantReadyByFloor.set(msg.floor, set); }
+          set.add(msg.id);
+          if (waitingImplantFloor === msg.floor) {
+            updateImplantWaitUi(msg.floor);
+            tryCompleteImplantBarrier(msg.floor);
+          }
+        }
+        break;
+
       case 'peer_floor':
         if (inCoopMatch && msg.floor) {
-          onFloorSyncCb?.(msg.floor);
+          if (waitingImplantFloor > 0 && msg.floor >= waitingImplantFloor && waitingImplantCb) {
+            const cb = waitingImplantCb;
+            clearImplantBarrier();
+            cb();
+          } else {
+            onFloorSyncCb?.(msg.floor);
+          }
         }
         break;
 
@@ -1116,12 +1144,18 @@
     closeRtcPeer(id);
     const el = plateEls.get(id);
     if (el) { el.remove(); plateEls.delete(id); }
+    if (waitingImplantFloor > 0) {
+      updateImplantWaitUi(waitingImplantFloor);
+      tryCompleteImplantBarrier(waitingImplantFloor);
+    }
   }
 
   function clearPeers() {
     peers.clear();
     pendingEvents.length = 0;
     playerScoreboard.clear();
+    implantReadyByFloor.clear();
+    clearImplantBarrier();
     activeAttackerId = null;
     guestLockInfo = null;
     guestBlitzLeft = -1;
@@ -1439,6 +1473,75 @@
     joinedAt = 0;
     pendingSquadWarp = false;
     leaveRoom(true);
+  }
+
+  function clearImplantBarrier() {
+    waitingImplantFloor = 0;
+    waitingImplantCb = null;
+    const w = document.getElementById('hc-implant-wait');
+    if (w) w.remove();
+    const cards = document.querySelector('#implant .cards');
+    if (cards) {
+      cards.style.pointerEvents = '';
+      cards.style.opacity = '';
+    }
+  }
+
+  function updateImplantWaitUi(floor) {
+    const impEl = document.querySelector('#implant');
+    if (!impEl) return;
+    const cards = impEl.querySelector('.cards');
+    if (cards) {
+      cards.style.pointerEvents = 'none';
+      cards.style.opacity = '0.45';
+    }
+    const set = implantReadyByFloor.get(floor) || new Set();
+    const expected = [myId, ...peers.keys()];
+    const readyCount = expected.filter((id) => set.has(id)).length;
+    let waitEl = document.getElementById('hc-implant-wait');
+    if (!waitEl) {
+      waitEl = document.createElement('div');
+      waitEl.id = 'hc-implant-wait';
+      waitEl.style.cssText = 'margin-top:16px;padding:10px 18px;border:1px solid rgba(134,255,190,0.45);background:rgba(7,22,19,0.9);color:#86ffbe;font-size:13px;letter-spacing:.12em;text-transform:uppercase;text-align:center;';
+      impEl.appendChild(waitEl);
+    }
+    const pt = isPt();
+    waitEl.textContent = pt
+      ? `IMPLANTE APLICADO · AGUARDANDO TODOS OS JOGADORES ESCOLHEREM (${readyCount}/${expected.length})...`
+      : `IMPLANT APPLIED · WAITING FOR ALL PLAYERS TO CHOOSE (${readyCount}/${expected.length})...`;
+  }
+
+  function tryCompleteImplantBarrier(floor) {
+    if (waitingImplantFloor !== floor || !waitingImplantCb) return false;
+    const set = implantReadyByFloor.get(floor) || new Set();
+    const expected = [myId, ...peers.keys()];
+    if (!expected.every((id) => set.has(id))) return false;
+    const cb = waitingImplantCb;
+    clearImplantBarrier();
+    if (isHost()) notifyFloor(floor);
+    cb();
+    return true;
+  }
+
+  function startImplantPhase(floor) {
+    if (!inCoopMatch || !isHost()) return;
+    sendGameMsg({ type: 'implant_start', floor });
+  }
+
+  function submitImplantChoice(floor, onAllReady) {
+    if (!inCoopMatch) {
+      onAllReady?.();
+      return;
+    }
+    let set = implantReadyByFloor.get(floor);
+    if (!set) { set = new Set(); implantReadyByFloor.set(floor, set); }
+    set.add(myId);
+    waitingImplantFloor = floor;
+    waitingImplantCb = onAllReady;
+    sendGameMsg({ type: 'implant_ready', floor, id: myId });
+    if (!tryCompleteImplantBarrier(floor)) {
+      updateImplantWaitUi(floor);
+    }
   }
 
   function notifyFloor(floor) {
@@ -2665,8 +2768,9 @@
     get nickname() { return nickname; },
     get routeInfo() { return getBestRouteInfo(); },
     setEngineRefs,
-    setCallbacks({ onStartMatch, onFloorSync, onWonSync }) {
+    setCallbacks({ onStartMatch, onImplantSync, onFloorSync, onWonSync }) {
       onStartMatchCb = onStartMatch;
+      onImplantSyncCb = onImplantSync || null;
       onFloorSyncCb = onFloorSync;
       onWonSyncCb = onWonSync || null;
     },
@@ -2683,6 +2787,10 @@
     onFloorSetup,
     onStartSolo,
     onQuitToTitle,
+    startImplantPhase,
+    submitImplantChoice,
+    isWaitingImplant: (fl) => waitingImplantFloor === fl,
+    clearImplantBarrier,
     notifyFloor,
     notifyWon,
     notifyHostPickupTaken,
