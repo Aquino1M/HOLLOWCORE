@@ -1821,7 +1821,10 @@
           f.state = state; f.awake = !!awake;
           f._tx = x; f._ty = y; f._tz = z; f._tface = face;
           lv.foes.push(f);
-          if (kind === 'matriarch') lv.boss = f;
+          if (kind === 'matriarch') {
+            lv.boss = f;
+            if (lv.plan?.rooms?.[room]?.kind === 'exit') f._exitBoss = true;
+          }
           if (state === 'spawn') lv.fx.glitch?.(x, z, 1.4);
         } catch {
           continue;
