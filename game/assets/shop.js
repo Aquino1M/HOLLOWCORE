@@ -315,6 +315,12 @@
       if (!ownedSkins.includes('rin_classic')) ownedSkins.unshift('rin_classic');
       const migratedActive = raw.activeSkin === 'rin_aquino' ? 'rin_ninja' : raw.activeSkin;
       const activeSkin = ownedSkins.includes(migratedActive) ? migratedActive : 'rin_classic';
+      const powerLevels = {};
+      const rawLvls = raw.powerLevels && typeof raw.powerLevels === 'object' ? raw.powerLevels : {};
+      for (const id of owned) {
+        const n = Math.floor(Number(rawLvls[id]));
+        powerLevels[id] = Number.isFinite(n) ? Math.max(1, Math.min(5, n)) : 1;
+      }
       return {
         credits: Number.isFinite(raw.credits) ? Math.max(0, Math.floor(raw.credits)) : 500,
         bestScore: Number.isFinite(raw.bestScore) ? Math.max(0, Math.floor(raw.bestScore)) : 0,
@@ -322,9 +328,12 @@
         slots,
         ownedSkins,
         activeSkin,
+        powerLevels,
         updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0
       };
     }
+    const powerLevels = {};
+    for (const id of baseOwned) powerLevels[id] = 1;
     return {
       credits: 500,
       bestScore: 0,
@@ -332,8 +341,47 @@
       slots: [...DEFAULT_SLOTS],
       ownedSkins: ['rin_classic'],
       activeSkin: 'rin_classic',
+      powerLevels,
       updatedAt: 0
     };
+  }
+
+  const MAX_POWER_LV = 5;
+  const UPGRADE_COSTS = [0, 150, 250, 400, 600]; // Lv 1->2, 2->3, 3->4, 4->5
+  const POWER_BASE_STATS = {
+    arc: { baseDmg: 42, unitPt: '×4', unitEn: '×4', cdQ: 6, cdE: 9 },
+    flare: { baseDmg: 28, unitPt: '/s', unitEn: '/s', cdQ: 6, cdE: 9 },
+    overdrive: { baseDmg: 95, unitPt: '×8', unitEn: '×8', cdQ: 0, cdE: 0 },
+    cryo_nova: { baseDmg: 65, unitPt: '', unitEn: '', cdQ: 6, cdE: 9 },
+    aegis_pulse: { baseDmg: 48, unitPt: '×7', unitEn: '×7', cdQ: 6, cdE: 9 },
+    plasma_barrage: { baseDmg: 78, unitPt: '×3', unitEn: '×3', cdQ: 6, cdE: 9 },
+    emp_shock: { baseDmg: 85, unitPt: '', unitEn: '', cdQ: 6, cdE: 9 },
+    fury_boost: { baseDmg: 52, unitPt: '×5', unitEn: '×5', cdQ: 6, cdE: 9 },
+    orbital_strike: { baseDmg: 160, unitPt: '×3', unitEn: '×3', cdQ: 6, cdE: 9 }
+  };
+
+  function getPowerLevel(id) {
+    const n = Math.floor(Number(state?.powerLevels?.[id]));
+    return Number.isFinite(n) ? Math.max(1, Math.min(MAX_POWER_LV, n)) : 1;
+  }
+
+  function getPowerMult(lv) {
+    const c = Math.max(1, Math.min(MAX_POWER_LV, Math.floor(Number(lv) || 1)));
+    return 1 + 0.15 * (c - 1);
+  }
+
+  function getPowerMultById(id) {
+    return getPowerMult(getPowerLevel(id));
+  }
+
+  function getPowerCdMult(lv) {
+    const c = Math.max(1, Math.min(MAX_POWER_LV, Math.floor(Number(lv) || 1)));
+    return 1 - 0.05 * (c - 1);
+  }
+
+  function getUpgradeCost(lv) {
+    const c = Math.max(1, Math.min(MAX_POWER_LV, Math.floor(Number(lv) || 1)));
+    return c >= MAX_POWER_LV ? 0 : (UPGRADE_COSTS[c] || 600);
   }
 
   function loadState() {
@@ -832,32 +880,42 @@
     window.__HC_COOP?.sendSkill(lv, slotIdx, id);
     const p = lv.player;
     const mult = slotIdx === 2 ? 1.5 : 1; // Slot F (Overdrive) gives +50% ultimate bonus!
-    const dmgScale = (1 + 0.18 * p.imp('target')) * mult;
+    const pwrLv = getPowerLevel(id);
+    const pwrMult = getPowerMult(pwrLv);
+    const cdMult = getPowerCdMult(pwrLv);
+    const dmgScale = (1 + 0.18 * p.imp('target')) * mult * pwrMult;
 
     // Set the proper slot cooldown or consume Overdrive charge
     const setCd = () => {
-      if (slotIdx === 0) lv.arcCd = 6 * 0.85 ** p.imp('cycler');
-      else if (slotIdx === 1) lv.flareCd = 9 * 0.85 ** p.imp('cycler');
+      if (slotIdx === 0) lv.arcCd = 6 * (0.85 ** p.imp('cycler')) * cdMult;
+      else if (slotIdx === 1) lv.flareCd = 9 * (0.85 ** p.imp('cycler')) * cdMult;
       else lv.od = 0;
+    };
+
+    const withPowerImp = (fn) => {
+      if (pwrMult <= 1 || typeof p.imp !== 'function') return fn();
+      const origImp = p.imp.bind(p);
+      p.imp = (k) => (k === 'target' ? origImp(k) + (pwrMult - 1) / 0.18 : origImp(k));
+      try { return fn(); } finally { p.imp = origImp; }
     };
 
     if (id === 'arc') {
       const prevArc = lv.arcCd, prevFlr = lv.flareCd, prevOd = lv.od;
-      lv.castArc();
+      withPowerImp(() => lv.castArc());
       lv.arcCd = prevArc; lv.flareCd = prevFlr; lv.od = prevOd;
       setCd();
       return;
     }
     if (id === 'flare') {
       const prevArc = lv.arcCd, prevFlr = lv.flareCd, prevOd = lv.od;
-      lv.throwFlare();
+      withPowerImp(() => lv.throwFlare());
       lv.arcCd = prevArc; lv.flareCd = prevFlr; lv.od = prevOd;
       setCd();
       return;
     }
     if (id === 'overdrive') {
       const prevArc = lv.arcCd, prevFlr = lv.flareCd, prevOd = lv.od;
-      lv.overdrive();
+      withPowerImp(() => lv.overdrive());
       lv.arcCd = prevArc; lv.flareCd = prevFlr; lv.od = prevOd;
       setCd();
       return;
@@ -887,9 +945,26 @@
     if (state.credits < item.cost) return { ok: false, reason: 'funds' };
     state.credits -= item.cost;
     state.owned.push(id);
+    if (!state.powerLevels) state.powerLevels = {};
+    state.powerLevels[id] = state.powerLevels[id] || 1;
     saveState();
     refreshTitleMeta();
     return { ok: true, action: 'bought' };
+  }
+
+  function upgradePower(id) {
+    const item = ITEMS.find((i) => i.id === id);
+    if (!item || !state.owned.includes(id)) return { ok: false, reason: 'unowned' };
+    const lv = getPowerLevel(id);
+    if (lv >= MAX_POWER_LV) return { ok: false, reason: 'max', level: lv };
+    const cost = getUpgradeCost(lv);
+    if (state.credits < cost) return { ok: false, reason: 'funds', level: lv, cost };
+    state.credits -= cost;
+    if (!state.powerLevels) state.powerLevels = {};
+    state.powerLevels[id] = lv + 1;
+    saveState();
+    refreshTitleMeta();
+    return { ok: true, action: 'upgraded', level: lv + 1, cost };
   }
 
   function equipPowerToSlot(id, slotIdx) {
@@ -1025,13 +1100,97 @@
       : `<span>Q/E/F <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.nameEn}</b></span>`;
   }
 
-  function statsHtml(item, pt) {
-    return `<div class="pwr-stats"><span class="stat-pill dmg">${pt ? item.dmgPt : item.dmgEn}</span><span class="stat-pill cd">${pt ? item.cdPt : item.cdEn}</span><span class="stat-pill fx">${pt ? item.fxPt : item.fxEn}</span></div>`;
+  function ensureShopUpgradeStyles() {
+    if (document.getElementById('hc-shop-upg-css')) return;
+    const st = document.createElement('style');
+    st.id = 'hc-shop-upg-css';
+    st.textContent = `
+      .pwr-lv-badge{display:inline-block;margin-left:6px;padding:1px 6px;font-size:10px;font-weight:700;letter-spacing:.08em;border-radius:3px;border:1px solid rgba(134,255,190,.42);background:rgba(134,255,190,.1);color:#86ffbe;vertical-align:middle}
+      .pwr-lv-badge.max{border-color:rgba(255,210,77,.55);background:rgba(255,210,77,.14);color:#ffd24d}
+      .pwr-upg-box{margin:7px 0 8px;padding:7px 9px;background:rgba(6,20,17,.78);border:1px solid rgba(134,255,190,.24);border-radius:4px;font-size:11px;line-height:1.4;color:#bce8d4}
+      .pwr-upg-box.max{border-color:rgba(255,210,77,.38);background:rgba(24,20,8,.55)}
+      .pwr-upg-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-weight:700;letter-spacing:.06em;color:#e4fff2}
+      .pwr-upg-pips{display:inline-flex;gap:3px}
+      .pwr-upg-pips i{display:block;width:10px;height:4px;border-radius:1px;background:rgba(255,255,255,.14)}
+      .pwr-upg-pips i.on{background:#86ffbe;box-shadow:0 0 6px rgba(134,255,190,.55)}
+      .pwr-upg-pips i.next{background:#ffd24d;opacity:.85}
+      .pwr-upg-vals{display:flex;flex-direction:column;gap:2px;font-size:11px;color:#9fd8be}
+      .pwr-upg-vals b{color:#86ffbe}
+      .pwr-upg-vals em{font-style:normal;color:#ffd24d;font-weight:700}
+    `;
+    document.head.appendChild(st);
+  }
+
+  function statsHtml(item, pt, lv = 1) {
+    const spec = POWER_BASE_STATS[item.id];
+    const pMult = getPowerMult(lv);
+    const cdMult = getPowerCdMult(lv);
+    let dmgTxt = pt ? item.dmgPt : item.dmgEn;
+    let cdTxt = pt ? item.cdPt : item.cdEn;
+    if (spec && lv > 1) {
+      const scaled = Math.round(spec.baseDmg * pMult);
+      const unit = pt ? spec.unitPt : spec.unitEn;
+      dmgTxt = `${pt ? 'DANO' : 'DMG'}: ${scaled}${unit} (+${Math.round((pMult - 1) * 100)}%)`;
+      if (spec.cdQ > 0) {
+        const q = (spec.cdQ * cdMult).toFixed(1).replace(/\.0$/, '');
+        const e = (spec.cdE * cdMult).toFixed(1).replace(/\.0$/, '');
+        cdTxt = `CD: ${q}s (Q) / ${e}s (E)`;
+      }
+    }
+    return `<div class="pwr-stats"><span class="stat-pill dmg">${dmgTxt}</span><span class="stat-pill cd">${cdTxt}</span><span class="stat-pill fx">${pt ? item.fxPt : item.fxEn}</span></div>`;
+  }
+
+  function upgradePreviewHtml(item, pt, lv) {
+    const spec = POWER_BASE_STATS[item.id];
+    const curPct = Math.round((getPowerMult(lv) - 1) * 100);
+    const curDmg = spec ? Math.round(spec.baseDmg * getPowerMult(lv)) : 0;
+    const unit = spec ? (pt ? spec.unitPt : spec.unitEn) : '';
+    const pips = Array.from({ length: MAX_POWER_LV }, (_, idx) => {
+      const step = idx + 1;
+      const cls = step <= lv ? 'on' : (step === lv + 1 ? 'next' : '');
+      return `<i class="${cls}"></i>`;
+    }).join('');
+
+    if (lv >= MAX_POWER_LV) {
+      return `
+        <div class="pwr-upg-box max">
+          <div class="pwr-upg-top">
+            <span>${pt ? `NÍVEL ${lv}/${MAX_POWER_LV} · MÁXIMO` : `LEVEL ${lv}/${MAX_POWER_LV} · MAX`}</span>
+            <span class="pwr-upg-pips">${pips}</span>
+          </div>
+          <div class="pwr-upg-vals">
+            <span>${pt ? 'DANO' : 'DMG'}: <b>${curDmg}${unit}</b> (+${curPct}%) · ${spec?.cdQ ? `${pt ? 'RECARGA' : 'CD'}: <b>${(spec.cdQ * getPowerCdMult(lv)).toFixed(1)}s / ${(spec.cdE * getPowerCdMult(lv)).toFixed(1)}s</b> (-20%)` : `${pt ? 'ULTIMATE MÁXIMA' : 'MAX ULTIMATE'}`}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    const nextLv = lv + 1;
+    const nextPct = Math.round((getPowerMult(nextLv) - 1) * 100);
+    const nextDmg = spec ? Math.round(spec.baseDmg * getPowerMult(nextLv)) : 0;
+    const curCdTxt = spec?.cdQ ? `${(spec.cdQ * getPowerCdMult(lv)).toFixed(1)}s/${(spec.cdE * getPowerCdMult(lv)).toFixed(1)}s` : '';
+    const nextCdTxt = spec?.cdQ ? `${(spec.cdQ * getPowerCdMult(nextLv)).toFixed(1)}s/${(spec.cdE * getPowerCdMult(nextLv)).toFixed(1)}s` : '';
+
+    return `
+      <div class="pwr-upg-box">
+        <div class="pwr-upg-top">
+          <span>${pt ? `UPGRADE NV ${lv} → NV ${nextLv}` : `UPGRADE LV ${lv} → LV ${nextLv}`}</span>
+          <span class="pwr-upg-pips">${pips}</span>
+        </div>
+        <div class="pwr-upg-vals">
+          <span>${pt ? 'DANO' : 'DMG'}: <b>${curDmg}${unit}</b> (+${curPct}%) → <em>${nextDmg}${unit} (+${nextPct}%)</em></span>
+          ${spec?.cdQ
+            ? `<span>${pt ? 'RECARGA' : 'COOLDOWN'}: <b>${curCdTxt}</b> → <em>${nextCdTxt} (-5%)</em></span>`
+            : `<span>${pt ? 'BÔNUS DE PODER' : 'POWER BONUS'}: <b>+${curPct}%</b> → <em>+${nextPct}%</em></span>`}
+        </div>
+      </div>
+    `;
   }
 
   function renderShop(rootEl, onSound) {
     const container = rootEl || document.querySelector('#shop');
     if (!container) return;
+    ensureShopUpgradeStyles();
     const pt = isPt();
     const bar = container.querySelector('.shop-bar');
     const tabs = container.querySelector('.shop-tabs');
@@ -1062,36 +1221,49 @@
     if (shopTab === 'powers') {
       for (const item of ITEMS) {
         const owned = state.owned.includes(item.id);
+        const lv = owned ? getPowerLevel(item.id) : 1;
+        const isMax = owned && lv >= MAX_POWER_LV;
+        const upgCost = owned && !isMax ? getUpgradeCost(lv) : 0;
         const canBuy = !owned && state.credits >= item.cost;
+        const canUpg = owned && !isMax && state.credits >= upgCost;
 
         const card = document.createElement('div');
         card.className = 'shop-card' + (owned ? ' owned' : '');
 
-        let btnText, btnCls;
-        if (owned) {
-          btnText = pt ? 'COMPRADO ✓' : 'OWNED ✓';
-          btnCls = 'shop-btn eq';
-        } else {
+        let btnText, btnCls, btnDis = false;
+        if (!owned) {
           btnText = `${pt ? 'COMPRAR' : 'BUY'} · ${item.cost} CR`;
           btnCls = 'shop-btn' + (canBuy ? '' : ' dis');
+        } else if (isMax) {
+          btnText = pt ? `NÍVEL MÁXIMO (${MAX_POWER_LV}/${MAX_POWER_LV}) ✓` : `MAX LEVEL (${MAX_POWER_LV}/${MAX_POWER_LV}) ✓`;
+          btnCls = 'shop-btn eq';
+          btnDis = true;
+        } else {
+          btnText = `${pt ? `UPGRADE NV ${lv}→${lv + 1}` : `UPGRADE LV ${lv}→${lv + 1}`} · ${upgCost} CR`;
+          btnCls = 'shop-btn' + (canUpg ? '' : ' dis');
         }
+
+        const lvBadge = owned
+          ? `<span class="pwr-lv-badge${isMax ? ' max' : ''}">NV ${lv}/${MAX_POWER_LV}</span>`
+          : '';
 
         card.innerHTML = `
           <div class="shop-head">
             <div class="ico-wrap">${POWER_ICONS[item.id] || ''}</div>
             <div class="shop-info">
-              <div class="shop-nm">${pt ? item.namePt : item.nameEn}</div>
+              <div class="shop-nm">${pt ? item.namePt : item.nameEn}${lvBadge}</div>
               <div class="shop-tx">${pt ? item.descPt : item.descEn}</div>
             </div>
           </div>
-          ${statsHtml(item, pt)}
-          <button type="button" class="${btnCls}" ${owned ? 'disabled' : ''}>${btnText}</button>
+          ${statsHtml(item, pt, lv)}
+          ${owned ? upgradePreviewHtml(item, pt, lv) : ''}
+          <button type="button" class="${btnCls}" ${btnDis ? 'disabled' : ''}>${btnText}</button>
         `;
 
-        if (!owned) {
+        if (!btnDis) {
           card.querySelector('button').addEventListener('click', (ev) => {
             ev.stopPropagation();
-            const res = buyPower(item.id);
+            const res = owned ? upgradePower(item.id) : buyPower(item.id);
             onSound?.(res.ok ? 'implant' : 'ui_tap');
             renderShop(container, onSound);
           });
@@ -1144,6 +1316,7 @@
   function renderInventory(rootEl, onSound) {
     const container = rootEl || document.querySelector('#inventory');
     if (!container) return;
+    ensureShopUpgradeStyles();
     const pt = isPt();
     const invBody = container.querySelector('.inv-body');
     const slotsWrap = container.querySelector('.inv-slots');
@@ -1233,7 +1406,7 @@
         </div>
         <div class="slot-body">
           ${item
-            ? `<div class="ico-wrap sm">${POWER_ICONS[item.id] || ''}</div><div class="slot-meta"><div class="slot-nm">${pt ? item.namePt : item.nameEn}</div><div class="slot-stat">${pt ? item.dmgPt : item.dmgEn}</div></div>`
+            ? `<div class="ico-wrap sm">${POWER_ICONS[item.id] || ''}</div><div class="slot-meta"><div class="slot-nm">${pt ? item.namePt : item.nameEn} <span class="pwr-lv-badge${getPowerLevel(item.id) >= MAX_POWER_LV ? ' max' : ''}">NV ${getPowerLevel(item.id)}/${MAX_POWER_LV}</span></div><div class="slot-stat">${pt ? item.dmgPt : item.dmgEn}</div></div>`
             : `<div class="slot-empty">${pt ? 'VAZIO' : 'EMPTY'}</div>`}
         </div>
       `;
@@ -1263,12 +1436,13 @@
       const eqIdx = state.slots.indexOf(id);
       const card = document.createElement('div');
       card.className = 'inv-item' + (eqIdx >= 0 ? ' eq' : '');
+      const lv = getPowerLevel(item.id);
       card.innerHTML = `
         <div class="ico-wrap sm">${POWER_ICONS[item.id] || ''}</div>
         <div class="inv-item-info">
-          <div class="shop-nm">${pt ? item.namePt : item.nameEn}</div>
+          <div class="shop-nm">${pt ? item.namePt : item.nameEn}<span class="pwr-lv-badge${lv >= MAX_POWER_LV ? ' max' : ''}">NV ${lv}/${MAX_POWER_LV}</span></div>
           <div class="shop-tx">${pt ? item.descPt : item.descEn}</div>
-          ${statsHtml(item, pt)}
+          ${statsHtml(item, pt, lv)}
         </div>
         <span class="inv-badge">${eqIdx >= 0 ? `${pt ? 'TECLA' : 'KEY'} ${SLOT_KEYS[eqIdx]}` : `→ ${pt ? 'TECLA' : 'KEY'} ${SLOT_KEYS[selectedSlot]}`}</span>
       `;
@@ -1328,7 +1502,14 @@
     createVibeJamPoster,
     syncHudSkills,
     castSlot,
+    MAX_POWER_LV,
+    getPowerLevel,
+    getPowerMult,
+    getPowerMultById,
+    getPowerCdMult,
+    getUpgradeCost,
     buyPower,
+    upgradePower,
     equipPowerToSlot,
     clearSlot,
     buyOrEquipSkin,

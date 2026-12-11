@@ -568,7 +568,8 @@
   function castIceLances(lv, sx, sz, yaw, slotIdx, doDmg) {
     const mult = slotIdx === 2 ? 1.5 : 1;
     const rad = 9.5 * (slotIdx === 2 ? 1.3 : 1);
-    const dmg = 65 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
+    const upg = doDmg ? (window.__HC_SHOP?.getPowerMultById?.('cryo_nova') || 1) : 1;
+    const dmg = 65 * mult * upg * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const hit = doDmg ? makeDamageFn(lv) : null;
 
     addFloorMark(sx, sz, 'frost', rad * 0.52, 0xd8faff, false);
@@ -684,7 +685,8 @@
     if (!vfxRoot || !T || !geoCache) return;
 
     const count = slotIdx === 2 ? 9 : 7;
-    const dmgPerBlade = 48 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
+    const upg = doDmg ? (window.__HC_SHOP?.getPowerMultById?.('aegis_pulse') || 1) : 1;
+    const dmgPerBlade = 48 * mult * upg * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
 
@@ -829,7 +831,8 @@
   // -------------------------------------------------------------------------
   function castFireballPillar(lv, sx, sz, yaw, slotIdx, doDmg) {
     const mult = slotIdx === 2 ? 1.5 : 1;
-    const dmg = 78 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
+    const upg = doDmg ? (window.__HC_SHOP?.getPowerMultById?.('plasma_barrage') || 1) : 1;
+    const dmg = 78 * mult * upg * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const hit = doDmg ? makeDamageFn(lv) : null;
     const angles = slotIdx === 2 ? [-0.36, -0.12, 0.12, 0.36] : [-0.26, 0, 0.26];
 
@@ -922,7 +925,8 @@
   // -------------------------------------------------------------------------
   function castRockSpikeWave(lv, sx, sz, yaw, slotIdx, doDmg) {
     const mult = slotIdx === 2 ? 1.5 : 1;
-    const dmg = 85 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
+    const upg = doDmg ? (window.__HC_SHOP?.getPowerMultById?.('emp_shock') || 1) : 1;
+    const dmg = 85 * mult * upg * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const hit = doDmg ? makeDamageFn(lv) : null;
     const hitFoes = new Set();
 
@@ -1046,7 +1050,8 @@
     if (!vfxRoot || !T || !geoCache) return;
 
     const count = slotIdx === 2 ? 7 : 5;
-    const dmg = 52 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
+    const upg = doDmg ? (window.__HC_SHOP?.getPowerMultById?.('fury_boost') || 1) : 1;
+    const dmg = 52 * mult * upg * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
 
@@ -1172,7 +1177,8 @@
   // -------------------------------------------------------------------------
   function castSkyMeteor(lv, sx, sz, yaw, slotIdx, doDmg) {
     const mult = slotIdx === 2 ? 1.5 : 1;
-    const dmg = 160 * mult * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
+    const upg = doDmg ? (window.__HC_SHOP?.getPowerMultById?.('orbital_strike') || 1) : 1;
+    const dmg = 160 * mult * upg * (doDmg ? (1 + 0.18 * (lv.player?.imp?.('target') || 0)) : 1);
     const hit = doDmg ? makeDamageFn(lv) : null;
     const count = slotIdx === 2 ? 4 : 3;
 

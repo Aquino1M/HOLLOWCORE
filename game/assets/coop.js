@@ -1128,10 +1128,14 @@
     clearNameplates();
   }
 
+  let squadPanelEl = null;
+  let lastSquadSig = '';
+
   function clearNameplates() {
     for (const el of plateEls.values()) el.remove();
     plateEls.clear();
     if (netHudEl) { netHudEl.remove(); netHudEl = null; }
+    if (squadPanelEl) { squadPanelEl.remove(); squadPanelEl = null; lastSquadSig = ''; }
     setTabVisible(false);
     if (tabEl) { tabEl.remove(); tabEl = null; }
   }
@@ -2085,13 +2089,92 @@
     }
   }
 
+  function ensureSquadPanelStyles() {
+    if (document.getElementById('hc-squad-panel-css')) return;
+    const st = document.createElement('style');
+    st.id = 'hc-squad-panel-css';
+    st.textContent = `
+      #coop-squad-panel{position:fixed;left:18px;top:116px;z-index:14;display:flex;flex-direction:column;gap:7px;pointer-events:none;font-family:'Rajdhani','Orbitron',monospace,sans-serif}
+      .hc-sq-card{display:flex;align-items:center;gap:9px;min-width:196px;max-width:240px;padding:6px 10px 6px 7px;background:rgba(6,18,16,0.84);border:1px solid rgba(134,255,190,0.34);border-left:3px solid #86ffbe;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,0.45);backdrop-filter:blur(4px);transition:opacity .2s}
+      .hc-sq-card.dead{opacity:0.58;border-color:rgba(255,77,102,0.45);border-left-color:#ff4d66}
+      .hc-sq-av{width:34px;height:34px;border-radius:4px;overflow:hidden;flex-shrink:0;background:rgba(10,28,24,0.95);border:1.5px solid rgba(134,255,190,0.5);display:flex;align-items:center;justify-content:center}
+      .hc-sq-av img,.hc-sq-av svg{width:100%;height:100%;object-fit:cover;display:block}
+      .hc-sq-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+      .hc-sq-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+      .hc-sq-name{font-size:12px;font-weight:700;letter-spacing:.07em;color:#e8fff4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
+      .hc-sq-tag{font-size:10px;font-weight:700;letter-spacing:.06em;padding:1px 4px;border-radius:2px;background:rgba(134,255,190,0.14);color:#86ffbe;flex-shrink:0}
+      .hc-sq-tag.dead{background:rgba(255,77,102,0.2);color:#ff6b81}
+      .hc-sq-hp-row{display:flex;align-items:center;gap:6px}
+      .hc-sq-bar{flex:1;height:5px;background:rgba(255,255,255,0.12);border-radius:2px;overflow:hidden}
+      .hc-sq-bar i{display:block;height:100%;transition:width .15s linear}
+      .hc-sq-hp-txt{font-size:11px;font-weight:700;color:#b8e8d4;min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
+    `;
+    document.head.appendChild(st);
+  }
+
+  function updateSquadSidePanel(lv) {
+    if (!inCoopMatch || !lv || peers.size === 0) {
+      if (squadPanelEl) { squadPanelEl.remove(); squadPanelEl = null; lastSquadSig = ''; }
+      return;
+    }
+    ensureSquadPanelStyles();
+    const root = ensurePlatesRoot();
+    if (!squadPanelEl || !root.contains(squadPanelEl)) {
+      squadPanelEl = document.createElement('div');
+      squadPanelEl.id = 'coop-squad-panel';
+      root.appendChild(squadPanelEl);
+      lastSquadSig = '';
+    }
+    const myFloor = lv.depth || 1;
+    const pt = isPt();
+    const shop = window.__HC_SHOP;
+    const list = Array.from(peers.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const sig = list.map((p) => `${p.id}|${p.name}|${p.skin}|${Math.round(p.hp ?? 100)}|${Math.round(p.maxHp ?? 100)}|${p.alive !== false}|${p.floor || myFloor}`).join(';') + `|${myFloor}|${pt}`;
+    if (sig === lastSquadSig) return;
+    lastSquadSig = sig;
+
+    squadPanelEl.innerHTML = list.map((p) => {
+      const skinId = p.skin || 'rin_classic';
+      const sk = shop?.getSkinById?.(skinId);
+      const prev = shop?.getSkinPreview?.(skinId);
+      const accent = sk?.portraitGlow || '#86ffbe';
+      const hp = Math.max(0, Math.round(p.hp ?? 100));
+      const maxHp = Math.max(1, Math.round(p.maxHp ?? 100));
+      const alive = p.alive !== false;
+      const pct = alive ? Math.max(0, Math.min(100, Math.round((hp / maxHp) * 100))) : 0;
+      const hpCol = pct > 50 ? '#6effbe' : pct > 25 ? '#ffd24d' : '#ff4d66';
+      const avHtml = prev && prev.trim().startsWith('<svg')
+        ? prev
+        : `<img src="${escHtml(prev || './assets/skins/rin_classic.webp')}" alt="">`;
+      const tagHtml = !alive
+        ? `<span class="hc-sq-tag dead">${pt ? 'ABATIDO' : 'DOWN'}</span>`
+        : (p.floor && p.floor !== myFloor ? `<span class="hc-sq-tag">B${p.floor}</span>` : '');
+      return `
+        <div class="hc-sq-card${alive ? '' : ' dead'}" style="border-left-color:${alive ? accent : '#ff4d66'}">
+          <div class="hc-sq-av" style="border-color:${accent}">${avHtml}</div>
+          <div class="hc-sq-info">
+            <div class="hc-sq-top">
+              <span class="hc-sq-name">${escHtml(p.name || 'PLAYER')}</span>
+              ${tagHtml}
+            </div>
+            <div class="hc-sq-hp-row">
+              <span class="hc-sq-bar"><i style="width:${pct}%;background:${hpCol}"></i></span>
+              <span class="hc-sq-hp-txt">${hp}/${maxHp}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
   function updateNameplates(lv, td) {
     if (!inCoopMatch || !lv || !td || !td.screenOf) {
-      if (plateEls.size) clearNameplates();
+      if (plateEls.size || squadPanelEl) clearNameplates();
       return;
     }
     const root = ensurePlatesRoot();
     updateNetHud();
+    updateSquadSidePanel(lv);
     const myFloor = lv.depth || 1;
     const shop = window.__HC_SHOP;
     const seen = new Set();
