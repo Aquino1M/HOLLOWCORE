@@ -17,6 +17,44 @@
   let cloudStatus = ''; // '', 'loading', 'saving', 'synced', 'offline'
   let syncTimer = null;
   let cloudReadyForHandle = '';
+  let welcomedHandle = '';
+  try { welcomedHandle = sessionStorage.getItem('hc_vj_welcomed') || ''; } catch {}
+
+  function playVjWelcomeVoice() {
+    const lang = getLang();
+    const url = `./assets/audio/${lang === 'en' ? 'voice' : 'voice_pt'}/vj_welcome.mp3`;
+    let vol = 1;
+    try {
+      const s = JSON.parse(localStorage.getItem('hollowcore.settings') || '{}');
+      if (typeof s.voice === 'number') vol = Math.max(0, Math.min(1, s.voice));
+    } catch {}
+    if (vol <= 0.01) return;
+    const speakFallback = () => {
+      try {
+        if (typeof speechSynthesis === 'undefined') return;
+        const u = new SpeechSynthesisUtterance(lang === 'en' ? 'Logged into VibeJam. Welcome!' : 'Logado no VibeJam. Bem-vindo!');
+        u.lang = lang === 'en' ? 'en-US' : 'pt-BR';
+        u.volume = vol;
+        speechSynthesis.speak(u);
+      } catch {}
+    };
+    try {
+      const a = new Audio(url);
+      a.volume = vol;
+      const p = a.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          const retry = () => {
+            window.removeEventListener('pointerdown', retry);
+            a.play().catch(speakFallback);
+          };
+          window.addEventListener('pointerdown', retry, { once: true });
+        });
+      }
+    } catch {
+      speakFallback();
+    }
+  }
 
   function getLang() {
     return (window.__HC_I18N?.lang || 'pt') === 'en' ? 'en' : 'pt';
@@ -228,11 +266,19 @@
         const prevH = player?.handle || '';
         player = p || null;
         if (p && p.handle) {
-          if (prevH !== p.handle) syncOnLogin(p.handle, p);
+          if (prevH !== p.handle) {
+            syncOnLogin(p.handle, p);
+            if (welcomedHandle !== p.handle) {
+              welcomedHandle = p.handle;
+              try { sessionStorage.setItem('hc_vj_welcomed', p.handle); } catch {}
+              playVjWelcomeVoice();
+            }
+          }
         } else {
           cloudReadyForHandle = '';
           cloudStatus = '';
-          try { localStorage.removeItem(VJ_OWNER_KEY); } catch {}
+          welcomedHandle = '';
+          try { sessionStorage.removeItem('hc_vj_welcomed'); localStorage.removeItem(VJ_OWNER_KEY); } catch {}
         }
         renderWidget();
       });
@@ -300,63 +346,10 @@
   }
 
   function renderWidget() {
-    const pt = getLang() === 'pt';
-    const box = ensureTitleBox();
-    if (!box) return;
-
     initSdkIfReady();
-
-    if (!player) {
-      box.innerHTML = `
-        <div class="vj-row">
-          <span class="vj-mark">◆ VIBEJAM</span>
-          <span class="vj-id-pill">${pt ? 'CAMPEONATO' : 'TOURNAMENT'}</span>
-        </div>
-        <div class="vj-actions">
-          <button type="button" class="vj-btn primary" id="vj-login-btn">${pt ? 'ENTRAR COM VIBEJAM' : 'SIGN IN WITH VIBEJAM'}</button>
-        </div>
-      `;
-      box.querySelector('#vj-login-btn')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (!initSdkIfReady()) return;
-        window.VibeJam?.login();
-      });
-      return;
-    }
-
-    const sec = playtime ? Math.floor(playtime.seconds || 0) : 0;
-    const req = playtime ? Math.max(60, playtime.required || 600) : 600;
-    const pct = Math.min(100, Math.round((sec / req) * 100));
-    const minDone = Math.floor(sec / 60);
-    const minReq = Math.ceil(req / 60);
-    const canRev = !!(playtime && playtime.unlocked && playtime.canReview);
-
-    box.innerHTML = `
-      <div class="vj-row">
-        <span class="vj-mark on">● @${player.handle}</span>
-        <span class="vj-lvl">NV ${player.level || 0}</span>
-      </div>
-      <div class="vj-prog-bar"><i style="width:${pct}%"></i></div>
-      <div class="vj-meta">${minDone}/${minReq} MIN · ${playtime?.reviewed ? (pt ? 'AVALIADO ✓' : 'REVIEWED ✓') : canRev ? (pt ? 'AVALIAÇÃO LIBERADA!' : 'REVIEW READY!') : (pt ? 'CONTANDO TEMPO' : 'TRACKING TIME')}</div>
-      <div class="vj-actions">
-        ${canRev ? `<button type="button" class="vj-btn primary" id="vj-rev-btn">${playtime.reviewed ? (pt ? 'EDITAR AVALIAÇÃO' : 'EDIT REVIEW') : (pt ? '★ AVALIAR' : '★ REVIEW')}</button>` : ''}
-        <button type="button" class="vj-btn" id="vj-logout-btn">${pt ? 'SAIR' : 'LOGOUT'}</button>
-      </div>
-    `;
-    box.querySelector('#vj-rev-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      window.VibeJam?.openReview();
-    });
-    box.querySelector('#vj-logout-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      window.VibeJam?.logout();
-      player = null;
-      playtime = null;
-      cloudReadyForHandle = '';
-      cloudStatus = '';
-      try { localStorage.removeItem(VJ_OWNER_KEY); } catch {}
-      renderWidget();
-    });
+    const box = document.querySelector('#title #vj-title-card');
+    if (box) box.style.display = 'none';
+    window.__HC_SHOP?.refreshTitleMeta?.();
   }
 
   function onScreen(screenName) {
@@ -527,10 +520,23 @@
     renderWidget();
   });
 
+  function logout() {
+    window.VibeJam?.logout?.();
+    player = null;
+    playtime = null;
+    cloudReadyForHandle = '';
+    cloudStatus = '';
+    welcomedHandle = '';
+    try { sessionStorage.removeItem('hc_vj_welcomed'); localStorage.removeItem(VJ_OWNER_KEY); } catch {}
+    renderWidget();
+  }
+
   window.__HC_VJ = {
     onScreen,
     setGameId: saveGameId,
     getGameId: () => gameId,
+    get player() { return player; },
+    get playtime() { return playtime; },
     getPlayer: () => player,
     getPlaytime: () => playtime,
     getVoiceTag,
@@ -538,11 +544,13 @@
     formatRadioWho,
     formatRadioLine,
     buildPersonalizedVoice,
+    playWelcomeVoice: playVjWelcomeVoice,
     syncCloudSave,
     _syncOnLogin: syncOnLogin,
     _mergeSaves: mergeSaves,
     _concatBuffers: concatBuffers,
-    login: () => window.VibeJam?.login(),
+    login: () => { initSdkIfReady(); return window.VibeJam?.login(); },
+    logout,
     openReview: () => window.VibeJam?.openReview(),
     renderWidget
   };

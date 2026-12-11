@@ -970,8 +970,10 @@
     const pt = isPt();
     const best = String(state.bestScore).padStart(6, '0');
     const sk = getActiveSkin();
-    const vjHandle = window.__HC_VJ?.player?.handle;
-    let nick = vjHandle ? `@${vjHandle}` : (window.__HC_COOP?.nickname || '');
+    const vj = window.__HC_VJ;
+    const vjPlayer = vj?.getPlayer?.() || vj?.player || null;
+    const vjPt = vj?.getPlaytime?.() || vj?.playtime || null;
+    let nick = vjPlayer?.handle ? `@${vjPlayer.handle}` : (window.__HC_COOP?.nickname || '');
     if (!nick) {
       try { nick = localStorage.getItem('hollowcore.coop.nick') || 'OPERATIVO'; } catch { nick = 'OPERATIVO'; }
     }
@@ -985,12 +987,32 @@
       if (studioEl) titleEl.insertBefore(prof, studioEl);
       else titleEl.prepend(prof);
     }
-    const pillStyle = 'display:inline-flex;align-items:center;gap:6px;padding:5px 11px;background:rgba(7,18,16,0.78);border:1px solid rgba(134,255,190,0.34);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#cdebe0;';
-    prof.innerHTML = `
-      <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'JOGADOR' : 'PLAYER'}</span> <b style="color:#86ffbe">${escTitle(nick)}</b></span>
-      <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'CRÉDITOS' : 'CREDITS'}</span> <b style="color:#ffe082">${state.credits} CR</b></span>
-      <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'RECORDE' : 'BEST'}</span> <b style="color:#e9f4ec">${best}</b></span>
-    `;
+    const pillStyle = 'display:inline-flex;align-items:center;gap:6px;padding:5px 11px;background:rgba(7,18,16,0.82);border:1px solid rgba(134,255,190,0.34);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#cdebe0;';
+    const btnStyle = 'padding:5px 10px;background:rgba(134,255,190,0.12);border:1px solid rgba(134,255,190,0.45);color:#86ffbe;font:inherit;font-size:10px;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;';
+
+    if (vjPlayer?.handle) {
+      const sec = vjPt ? Math.floor(vjPt.seconds || 0) : 0;
+      const req = vjPt ? Math.max(60, vjPt.required || 600) : 600;
+      const canRev = !!(vjPt && vjPt.unlocked && vjPt.canReview);
+      prof.innerHTML = `
+        <span style="${pillStyle};border-color:rgba(167,139,250,0.6)"><span style="color:#a78bfa">● VIBEJAM</span> <b style="color:#fff">${escTitle(nick)}</b> <span style="color:#c4b5fd;border-left:1px solid rgba(167,139,250,0.35);padding-left:6px">NV ${Number(vjPlayer.level) || 0}</span></span>
+        <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'CRÉDITOS' : 'CREDITS'}</span> <b style="color:#ffe082">${state.credits} CR</b></span>
+        <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'RECORDE' : 'BEST'}</span> <b style="color:#e9f4ec">${best}</b></span>
+        ${vjPt ? `<span style="${pillStyle};color:#a3c7ba">${Math.floor(sec / 60)}/${Math.ceil(req / 60)} MIN</span>` : ''}
+        ${canRev ? `<button type="button" id="hc-prof-rev" style="${btnStyle}">${vjPt.reviewed ? (pt ? 'EDITAR AVALIAÇÃO' : 'EDIT REVIEW') : (pt ? '★ AVALIAR' : '★ REVIEW')}</button>` : ''}
+        <button type="button" id="hc-prof-logout" style="${btnStyle};background:rgba(255,90,110,0.1);border-color:rgba(255,90,110,0.45);color:#ff9aa8">${pt ? 'SAIR' : 'LOGOUT'}</button>
+      `;
+      prof.querySelector('#hc-prof-rev')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.openReview?.(); });
+      prof.querySelector('#hc-prof-logout')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.logout?.(); });
+    } else {
+      prof.innerHTML = `
+        <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'JOGADOR' : 'PLAYER'}</span> <b style="color:#86ffbe">${escTitle(nick)}</b></span>
+        <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'CRÉDITOS' : 'CREDITS'}</span> <b style="color:#ffe082">${state.credits} CR</b></span>
+        <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'RECORDE' : 'BEST'}</span> <b style="color:#e9f4ec">${best}</b></span>
+        ${vj?.getGameId?.() ? `<button type="button" id="hc-prof-login" style="${btnStyle};background:linear-gradient(90deg,rgba(167,139,250,0.22),rgba(190,242,100,0.18));border-color:rgba(190,242,100,0.55);color:#e9ffbe">${pt ? '◆ ENTRAR COM VIBEJAM' : '◆ SIGN IN VIBEJAM'}</button>` : ''}
+      `;
+      prof.querySelector('#hc-prof-login')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.login?.(); });
+    }
 
     const slotLabel = (i) => {
       const id = state.slots[i];
