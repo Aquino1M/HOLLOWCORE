@@ -1155,7 +1155,7 @@
     }
     const routeBtn = document.querySelector('#coop.on .coop-r-btn[data-route]');
     if (routeBtn) {
-      routeBtn.textContent = `● SÃO PAULO (SA-EAST-1) · ${sbPingMs !== null ? sbPingMs + ' ms' : '...'}`;
+      routeBtn.textContent = `● SÃO PAULO · ${sbPingMs !== null ? sbPingMs + ' ms' : '...'}`;
     }
     // Update in-game HUD ping pill during Co-op match
     if (!inCoopMatch) {
@@ -2193,7 +2193,7 @@
 
     const badge = getBestRouteInfo();
     const statusBadge = sbConnected
-      ? `<span class="coop-status on">● ${pt ? 'SERVIDOR SÃO PAULO (SA-EAST-1) ONLINE' : 'SÃO PAULO SERVER (SA-EAST-1) ONLINE'}</span>`
+      ? `<span class="coop-status on">● ${pt ? 'SERVIDOR SÃO PAULO ONLINE' : 'SÃO PAULO SERVER ONLINE'}</span>`
       : lanConnected
         ? `<span class="coop-status on">● ${pt ? 'SERVIDOR SÃO PAULO / LAN ONLINE' : 'SÃO PAULO / LAN SERVER ONLINE'}</span>`
         : `<span class="coop-status off">○ ${pt ? 'CONECTANDO AO SERVIDOR SÃO PAULO...' : 'CONNECTING TO SÃO PAULO SERVER...'}</span>`;
@@ -2201,15 +2201,7 @@
     const pingClass = badge.ping === null ? '' : badge.ping < 45 ? 'good' : badge.ping < 100 ? 'mid' : 'bad';
     const pingPill = `<span class="coop-ping-pill ${pingClass}">${badge.label} · ${badge.ping !== null ? badge.ping + ' ms' : '—'}</span>`;
 
-    const routesHtml = `
-      <div class="coop-route-bar">
-        <div class="coop-route-left">
-          <span class="coop-r-lbl">${pt ? 'ROTA DE PING:' : 'PING ROUTE:'}</span>
-          <button type="button" class="coop-r-btn on" data-route="auto">● SÃO PAULO (SA-EAST-1) · ${sbPingMs !== null ? sbPingMs + ' ms' : '...'}</button>
-        </div>
-        <span class="coop-r-sub">${pt ? 'SERVIDOR DEDICADO BRASIL' : 'BRAZIL DEDICATED ROUTE'}</span>
-      </div>
-    `;
+    const routesHtml = '';
 
     const errHtml = statusError ? `<div class="coop-err">${statusError}</div>` : '';
 
