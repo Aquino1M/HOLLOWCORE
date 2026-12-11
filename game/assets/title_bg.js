@@ -8,6 +8,7 @@
   let glProgram = null;
   let glUniforms = null;
   let glReady = false;
+  let glLoadReady = false;
 
   let fxCanvas = null;
   let fxCtx = null;
@@ -120,6 +121,7 @@
       uniform vec2 uImgAspect;
       uniform float uTime;
       uniform vec3 uTint;
+      uniform float uLeftMin;
 
       vec2 coverUv(vec2 uv) {
         float screenAsp = uRes.x / max(1.0, uRes.y);
@@ -169,9 +171,9 @@
         float pulse = 0.5 + 0.5 * sin(uTime * 1.45);
         vec3 dynLight = uTint * (diff * atten * 0.28 + rim * (0.14 + 0.08 * pulse));
 
-        // Left-side subtle dark gradient for crisp menu readability
+        // Left-side subtle dark gradient for crisp menu readability (bright on #loading)
         float leftShade = smoothstep(0.0, 0.52, vUv.x);
-        col = col * mix(0.28, 0.92, leftShade) + dynLight;
+        col = col * mix(uLeftMin, 0.96, leftShade) + dynLight;
 
         // Failing / dying-battery neon flicker on the framed VibeJam wall poster
         float pMaskX = smoothstep(0.79, 0.825, uv.x) * (1.0 - smoothstep(0.965, 0.99, uv.x));
@@ -222,7 +224,8 @@
       uRes: gl.getUniformLocation(glProgram, 'uRes'),
       uImgAspect: gl.getUniformLocation(glProgram, 'uImgAspect'),
       uTime: gl.getUniformLocation(glProgram, 'uTime'),
-      uTint: gl.getUniformLocation(glProgram, 'uTint')
+      uTint: gl.getUniformLocation(glProgram, 'uTint'),
+      uLeftMin: gl.getUniformLocation(glProgram, 'uLeftMin')
     };
     gl.uniform1i(glUniforms.uColor, 0);
     gl.uniform1i(glUniforms.uDepth, 1);
@@ -234,6 +237,7 @@
     };
     loadTexture(gl, './assets/ui/title_season1.webp', 0, onTex);
     loadTexture(gl, './assets/ui/title_season1_depth.webp', 1, onTex);
+    loadTexture(gl, './assets/ui/loading_splash.webp', 2, () => { glLoadReady = true; });
   }
 
   function ensureFxCanvas(hostEl) {
@@ -265,12 +269,14 @@
   }
 
   function getActiveBackdropScreen() {
+    const loadEl = document.querySelector('#loading.on');
+    if (loadEl) return { el: loadEl, id: 'loading', tint: [0.55, 1.0, 0.78], leftMin: 0.88 };
     const titleEl = document.querySelector('#title.on');
-    if (titleEl) return { el: titleEl, id: 'title', tint: [0.52, 1.0, 0.75] };
+    if (titleEl) return { el: titleEl, id: 'title', tint: [0.52, 1.0, 0.75], leftMin: 0.28 };
     const wonEl = document.querySelector('#won.on');
-    if (wonEl) return { el: wonEl, id: 'won', tint: [0.45, 1.0, 0.72] };
+    if (wonEl) return { el: wonEl, id: 'won', tint: [0.45, 1.0, 0.72], leftMin: 0.32 };
     const deadEl = document.querySelector('#dead.on');
-    if (deadEl) return { el: deadEl, id: 'dead', tint: [1.0, 0.32, 0.42] };
+    if (deadEl) return { el: deadEl, id: 'dead', tint: [1.0, 0.32, 0.42], leftMin: 0.32 };
     return null;
   }
 
@@ -296,25 +302,28 @@
     const breathY = Math.cos(t * 0.29) * 0.006;
 
     // Render 3D WebGL depth-relief backdrop when textures are ready
-    if (gl && glReady && glUniforms) {
+    const useLoadTex = active.id === 'loading' && glLoadReady;
+    if (gl && glReady && glUniforms && (active.id !== 'loading' || glLoadReady)) {
       glCanvas.style.display = 'block';
-      glCanvas.style.zIndex = active.id === 'title' ? '10' : '10';
-      // Ensure glCanvas sits behind the active .screen (z-index: 10)
       glCanvas.style.zIndex = '9';
       const bg = active.el;
       if (active.id === 'title') {
         bg.style.background = 'transparent';
         const art = bg.querySelector('.art');
         if (art) art.style.opacity = '0';
+      } else if (active.id === 'loading') {
+        bg.style.background = 'linear-gradient(180deg, rgba(2,8,9,0.06) 0%, rgba(2,8,9,0.14) 68%, rgba(2,8,9,0.78) 100%)';
       } else {
         bg.style.background = 'radial-gradient(at 50% 45%, rgba(6,22,22,0.55), rgba(2,8,9,0.9))';
       }
       gl.useProgram(glProgram);
+      gl.uniform1i(glUniforms.uColor, useLoadTex ? 2 : 0);
       gl.uniform2f(glUniforms.uOffset, mx * 0.012 + breathX * 0.5, my * 0.008 + breathY * 0.5);
       gl.uniform2f(glUniforms.uRes, glCanvas.width, glCanvas.height);
       gl.uniform2f(glUniforms.uImgAspect, 16.0, 9.0);
       gl.uniform1f(glUniforms.uTime, t);
       gl.uniform3f(glUniforms.uTint, active.tint[0], active.tint[1], active.tint[2]);
+      gl.uniform1f(glUniforms.uLeftMin, active.leftMin ?? 0.28);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     } else if (active.id === 'title') {
       const art = active.el.querySelector('.art');
@@ -324,8 +333,8 @@
       }
     }
 
-    // Lightweight atmospheric rain, mist & embers overlay on #title
-    if (active.id === 'title') {
+    // Lightweight atmospheric rain, mist & embers overlay on #title and #loading
+    if (active.id === 'title' || active.id === 'loading') {
       ensureFxCanvas(active.el);
       const w = fxCanvas.width;
       const h = fxCanvas.height;
