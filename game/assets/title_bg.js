@@ -129,14 +129,21 @@
       }
 
       void main() {
-        vec2 baseUv = coverUv(vUv);
-        // Lightweight 5-step depth-relief parallax (Potemkin-style)
-        vec2 uv = baseUv;
-        for (int i = 0; i < 5; i++) {
-          float d = texture2D(uDepth, uv).r;
-          uv = mix(uv, baseUv - uOffset * (d - 0.35), 0.55);
-        }
-        uv = clamp(uv, 0.002, 0.998);
+        vec2 pan = uOffset * 0.45;
+        vec2 baseUv = coverUv(vUv) - pan;
+
+        // Soft 5-tap depth average prevents staircase tearing/ghosting on sharp silhouettes
+        vec2 dStep = vec2(6.0 / 960.0, 6.0 / 540.0);
+        float dSmooth = (
+          texture2D(uDepth, baseUv).r * 2.0 +
+          texture2D(uDepth, baseUv + vec2(dStep.x, 0.0)).r +
+          texture2D(uDepth, baseUv - vec2(dStep.x, 0.0)).r +
+          texture2D(uDepth, baseUv + vec2(0.0, dStep.y)).r +
+          texture2D(uDepth, baseUv - vec2(0.0, dStep.y)).r
+        ) / 6.0;
+
+        // Subtle, tear-free single-step depth parallax
+        vec2 uv = clamp(baseUv - uOffset * 0.32 * (dSmooth - 0.45), 0.002, 0.998);
 
         vec3 col = texture2D(uColor, uv).rgb;
         float dC = texture2D(uDepth, uv).r;
@@ -147,10 +154,10 @@
         float dD = texture2D(uDepth, uv + vec2(0.0, texel.y)).r;
 
         // Reconstruct 3D surface normal from metric depth map
-        vec3 nrm = normalize(vec3((dL - dR) * 2.2, (dU - dD) * 2.2, 0.12));
+        vec3 nrm = normalize(vec3((dL - dR) * 2.0, (dU - dD) * 2.0, 0.14));
 
         // Dynamic cursor-following key light + pulsing VibeJam/abyss rim light
-        vec3 lightPos = vec3(0.55 + uOffset.x * 9.0, 0.42 + uOffset.y * 9.0, 0.55);
+        vec3 lightPos = vec3(0.55 + uOffset.x * 16.0, 0.42 + uOffset.y * 16.0, 0.55);
         vec3 fragPos = vec3(uv, dC * 0.35);
         vec3 lDir = normalize(lightPos - fragPos);
         float diff = max(dot(nrm, lDir), 0.0);
@@ -303,7 +310,7 @@
         bg.style.background = 'radial-gradient(at 50% 45%, rgba(6,22,22,0.55), rgba(2,8,9,0.9))';
       }
       gl.useProgram(glProgram);
-      gl.uniform2f(glUniforms.uOffset, mx * 0.022 + breathX, my * 0.016 + breathY);
+      gl.uniform2f(glUniforms.uOffset, mx * 0.012 + breathX * 0.5, my * 0.008 + breathY * 0.5);
       gl.uniform2f(glUniforms.uRes, glCanvas.width, glCanvas.height);
       gl.uniform2f(glUniforms.uImgAspect, 16.0, 9.0);
       gl.uniform1f(glUniforms.uTime, t);
