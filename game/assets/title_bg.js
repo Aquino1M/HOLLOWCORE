@@ -22,34 +22,34 @@
     drops.length = 0;
     embers.length = 0;
     mists.length = 0;
-    for (let i = 0; i < 38; i++) {
+    for (let i = 0; i < 22; i++) {
       drops.push({
         x: Math.random() * w,
         y: Math.random() * h,
-        len: 14 + Math.random() * 22,
-        spd: 520 + Math.random() * 380,
-        a: 0.08 + Math.random() * 0.14
+        len: 12 + Math.random() * 18,
+        spd: 420 + Math.random() * 280,
+        a: 0.07 + Math.random() * 0.12
       });
     }
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 10; i++) {
       embers.push({
         x: w * (0.28 + Math.random() * 0.72),
         y: Math.random() * h,
-        r: 1 + Math.random() * 1.8,
-        vx: -10 + Math.random() * 20,
-        vy: -(18 + Math.random() * 32),
+        r: 1 + Math.random() * 1.5,
+        vx: -8 + Math.random() * 16,
+        vy: -(16 + Math.random() * 26),
         ph: Math.random() * Math.PI * 2,
         warm: Math.random() < 0.28
       });
     }
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       mists.push({
         x: w * (0.3 + Math.random() * 0.65),
-        y: h * (0.5 + Math.random() * 0.45),
-        rx: 180 + Math.random() * 180,
-        ry: 65 + Math.random() * 75,
-        vx: 9 + Math.random() * 12,
-        a: 0.045 + Math.random() * 0.04,
+        y: h * (0.55 + Math.random() * 0.4),
+        rx: 140 + Math.random() * 140,
+        ry: 55 + Math.random() * 60,
+        vx: 8 + Math.random() * 10,
+        a: 0.04 + Math.random() * 0.035,
         ph: Math.random() * Math.PI * 2
       });
     }
@@ -85,8 +85,8 @@
       else hostEl.prepend(fxCanvas);
     }
     fxCanvas.style.display = 'block';
-    const w = Math.max(320, Math.round((window.innerWidth || 1280) * 0.65));
-    const h = Math.max(180, Math.round((window.innerHeight || 720) * 0.65));
+    const w = Math.max(320, Math.round((window.innerWidth || 1280) * 0.45));
+    const h = Math.max(180, Math.round((window.innerHeight || 720) * 0.45));
     if (fxCanvas.width !== w || fxCanvas.height !== h) {
       fxCanvas.width = w;
       fxCanvas.height = h;
@@ -127,9 +127,9 @@
     }
     rafId = requestAnimationFrame(frame);
 
-    // Cap menu FX to ~30fps so GPU/CPU stays super cool & light
-    if (now - lastDraw < 32) return;
-    const dt = Math.min(0.06, Math.max(0.001, (now - (lastT || now)) / 1000));
+    // Cap menu FX to ~20fps so weak PCs stay cool & smooth
+    if (now - lastDraw < 48) return;
+    const dt = Math.min(0.08, Math.max(0.001, (now - (lastT || now)) / 1000));
     lastT = now;
     lastDraw = now;
 
@@ -137,14 +137,15 @@
     my += (targetMy - my) * Math.min(1, dt * 4.5);
 
     const t = now * 0.001;
-    const breathX = Math.sin(t * 0.38) * 5;
-    const breathY = Math.cos(t * 0.29) * 3.5;
+    const breathX = Math.sin(t * 0.38) * 4;
+    const breathY = Math.cos(t * 0.29) * 2.8;
 
     if (active.id === 'title') {
       const art = active.el.querySelector('.art');
       if (art) {
         art.style.opacity = '1';
-        art.style.transform = `translate3d(${(mx * -10 + breathX).toFixed(1)}px, ${(my * -7 + breathY).toFixed(1)}px, 0) scale(1.045)`;
+        art.style.animation = 'none';
+        art.style.transform = `translate3d(${(mx * -8 + breathX).toFixed(1)}px, ${(my * -5 + breathY).toFixed(1)}px, 0) scale(1.04)`;
       }
     }
 
@@ -153,28 +154,40 @@
     const h = fxCanvas.height;
     fxCtx.clearRect(0, 0, w, h);
 
-    // Dying-battery neon flicker over the framed VibeJam wall poster
-    const cyc = t % 4.2;
+    // Smooth failing-battery neon lamp flicker over the VibeJam wall poster (soft radial glow, no hard box)
+    const cyc = t % 4.6;
     let flicker = 1.0;
-    if (cyc > 0.35 && cyc < 0.43) flicker = 0.14;
-    else if (cyc > 0.48 && cyc < 0.54) flicker = 0.95;
-    else if (cyc > 0.57 && cyc < 0.72) flicker = 0.08;
-    else if (cyc > 1.85 && cyc < 1.92) flicker = 0.22;
-    else if (cyc > 2.65 && cyc < 2.71) flicker = 0.12;
-    else if (cyc > 2.75 && cyc < 2.83) flicker = 1.15;
-    else if (cyc > 2.87 && cyc < 3.12) flicker = 0.10;
-    else flicker = 0.65 + 0.16 * Math.sin(t * 19.0) * Math.sin(t * 7.3);
+    if (cyc > 0.35 && cyc < 0.43) flicker = 0.08;
+    else if (cyc > 0.48 && cyc < 0.55) flicker = 0.96;
+    else if (cyc > 0.58 && cyc < 0.74) flicker = 0.04;
+    else if (cyc > 1.85 && cyc < 1.92) flicker = 0.16;
+    else if (cyc > 2.65 && cyc < 2.71) flicker = 0.08;
+    else if (cyc > 2.75 && cyc < 2.85) flicker = 1.12;
+    else if (cyc > 2.88 && cyc < 3.16) flicker = 0.05;
+    else flicker = 0.72 + 0.14 * Math.sin(t * 17.0) * Math.sin(t * 6.7);
 
-    const px = w * 0.80, py = h * 0.06, pw = w * 0.175, ph = h * 0.52;
-    if (flicker < 0.5) {
-      fxCtx.fillStyle = `rgba(3, 6, 10, ${((1 - flicker) * 0.62).toFixed(2)})`;
-      fxCtx.fillRect(px, py, pw, ph);
+    const cx = w * 0.885;
+    const cy = h * 0.29;
+    const rad = Math.max(w * 0.16, h * 0.28);
+    if (flicker < 0.45) {
+      const dim = (0.45 - flicker) * 0.75;
+      const dg = fxCtx.createRadialGradient(cx, cy, rad * 0.05, cx, cy, rad);
+      dg.addColorStop(0, `rgba(2, 5, 9, ${dim.toFixed(3)})`);
+      dg.addColorStop(0.65, `rgba(2, 5, 9, ${(dim * 0.55).toFixed(3)})`);
+      dg.addColorStop(1, 'rgba(2, 5, 9, 0)');
+      fxCtx.fillStyle = dg;
+      fxCtx.beginPath();
+      fxCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+      fxCtx.fill();
     } else {
-      const pg = fxCtx.createRadialGradient(w * 0.89, h * 0.30, 4, w * 0.89, h * 0.30, w * 0.16);
-      pg.addColorStop(0, `rgba(175, 110, 255, ${(0.14 * flicker).toFixed(3)})`);
-      pg.addColorStop(1, 'rgba(175, 110, 255, 0)');
+      const pg = fxCtx.createRadialGradient(cx, cy, rad * 0.04, cx, cy, rad * 1.1);
+      pg.addColorStop(0, `rgba(170, 125, 255, ${(0.18 * flicker).toFixed(3)})`);
+      pg.addColorStop(0.45, `rgba(115, 235, 210, ${(0.08 * flicker).toFixed(3)})`);
+      pg.addColorStop(1, 'rgba(115, 235, 210, 0)');
       fxCtx.fillStyle = pg;
-      fxCtx.fillRect(0, 0, w, h);
+      fxCtx.beginPath();
+      fxCtx.arc(cx, cy, rad * 1.1, 0, Math.PI * 2);
+      fxCtx.fill();
     }
 
     // Soft drifting mist
