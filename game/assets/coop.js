@@ -15,7 +15,9 @@
   const MAX_PLAYERS = 4;
 
   // Fast packet types can travel on unordered/unreliable WebRTC DataChannel (zero head-of-line lag!)
-  const FAST_TYPES = new Set(['state', 'world_snap', 'fire', 'foe_bullet']);
+  const FAST_TYPES = new Set(['state', 'world_snap', 'fire', 'foe_bullet', 'foe_bullets']);
+  const queuedFoeBullets = [];
+  let lastSentState = null;
 
   function loadNickname() {
     try {
@@ -718,6 +720,7 @@
         x: msg.x, z: msg.z, yaw: msg.yaw, vx: msg.vx, vz: msg.vz,
         hp: msg.hp, maxHp: msg.maxHp, gun: msg.gun, skin: msg.skin,
         roll: msg.roll, ry: msg.ry ?? null, alive: msg.alive, floor: msg.floor,
+        paused: !!msg.paused,
         ping: getBestRouteInfo().ping
       };
     } else {
@@ -782,10 +785,17 @@
         _rollActive: (s.roll ?? -1) >= 0,
         _dustPending: (s.roll ?? -1) >= 0,
         alive: s.alive !== false,
+        paused: !!s.paused,
         floor: s.floor || 1,
         ping: typeof s.ping === 'number' ? s.ping : null,
         runPh: 0,
         runK: 0,
+        hipYaw: 0,
+        mvx: 0,
+        mvz: 1,
+        backRun: false,
+        kickK: 0,
+        pktAge: 0,
         lastSeen: performance.now()
       };
       peers.set(id, p);
@@ -816,8 +826,10 @@
         if (p.roll < 0 || p.roll >= 0.85) p.roll = -1;
       }
       p.alive = s.alive !== false;
+      p.paused = !!s.paused;
       p.floor = s.floor || p.floor;
       if (typeof s.ping === 'number') p.ping = s.ping;
+      p.pktAge = 0;
       p.lastSeen = performance.now();
     }
   }
@@ -911,6 +923,7 @@
 
       case 'world_snap':
       case 'foe_bullet':
+      case 'foe_bullets':
       case 'claim_pickup':
       case 'pickup_granted':
       case 'prop_break':
@@ -924,7 +937,7 @@
               if (pendingEvents[i].type === 'world_snap') pendingEvents.splice(i, 1);
             }
           }
-          if (pendingEvents.length < 160) pendingEvents.push(msg);
+          if (pendingEvents.length < 180) pendingEvents.push(msg);
         }
         break;
 
@@ -1299,6 +1312,7 @@
       for (const pk of lv.pickups) pk._pid = nextPid++;
       syncSquadWeaponPickups(lv);
       worldAccum = WORLD_INTERVAL;
+      queuedFoeBullets.length = 0;
       if (currentRoom && activeTransport === 'supabase') {
         currentRoom.floor = lv.depth || 1;
         trackSbLobbyRoom();
@@ -1307,6 +1321,7 @@
       lv.foes.length = 0;
       lv.pickups.length = 0;
       lv.boss = null;
+      lv.courier = null;
       pendingSquadWarp = true;
     }
   }
@@ -1611,13 +1626,15 @@
 
   function sendFoeBullet(lv, x, y, z, dx, opt) {
     if (!isHost()) return;
-    sendGameMsg({
-      type: 'foe_bullet',
-      floor: lv?.depth || 1,
-      x: r2(x), y: r2(y), z: r2(z),
-      dx: Math.round(dx * 1000) / 1000,
-      opt
-    });
+    // Queue bullets spawned in the same frame into 1 batched packet so Boss/wave bursts never flood Supabase WS!
+    queuedFoeBullets.push([r2(x), r2(y), r2(z), Math.round(dx * 1000) / 1000, opt, lv?.depth || 1]);
+  }
+
+  function flushFoeBullets() {
+    if (!queuedFoeBullets.length || !isHost()) { queuedFoeBullets.length = 0; return; }
+    const fl = queuedFoeBullets[0][5];
+    const items = queuedFoeBullets.splice(0, queuedFoeBullets.length).map((b) => [b[0], b[1], b[2], b[3], b[4]]);
+    sendGameMsg({ type: 'foe_bullets', floor: fl, items });
   }
 
   function sendPropBreak(lv, idx, x, y, z, f) {
@@ -1740,7 +1757,8 @@
       foesArr.push([
         f._netId, f.kind, r2(f.x), r2(f.y), r2(f.z), r2(f.face),
         Math.ceil(f.hp), Math.ceil(f.maxHp), f.state,
-        r2(f.scale || 1), f.elite ? 1 : 0, f.champion ? 1 : 0, f.awake ? 1 : 0, f.room
+        r2(f.scale || 1), f.elite ? 1 : 0, f.champion ? 1 : 0, f.awake ? 1 : 0, f.room,
+        f.courier ? 1 : 0, r2(f.vx || 0), r2(f.vz || 0), f.pattern || '', f.phase || 0, r2(f.t || 0)
       ]);
     }
     const doorsArr = lv.plan.doors.map((d) => [r2(d.open), d.locked ? 1 : 0]);
@@ -1810,7 +1828,7 @@
     for (const f of lv.foes) if (f._netId) byId.set(f._netId, f);
 
     for (const row of (snap.foes || [])) {
-      const [nid, kind, x, y, z, face, hp, maxHp, state, scale, elite, champion, awake, room] = row;
+      const [nid, kind, x, y, z, face, hp, maxHp, state, scale, elite, champion, awake, room, courier, vx, vz, pat, phase, stT] = row;
       seenNids.add(nid);
       let f = byId.get(nid);
       if (!f && FoeCtor && kind && typeof kind === 'string') {
@@ -1818,9 +1836,12 @@
           f = new FoeCtor(kind, x, z, room, !!elite, lv.depth);
           f._netId = nid; f.champion = !!champion; f.scale = scale;
           f.maxHp = maxHp; f.hp = hp; f.y = y; f.face = face;
-          f.state = state; f.awake = !!awake;
+          f.state = state; f.awake = !!awake; f.courier = !!courier;
+          f.pattern = pat || ''; f.phase = phase || 0; f.t = stT || 0;
           f._tx = x; f._ty = y; f._tz = z; f._tface = face;
+          f._tvx = vx || 0; f._tvz = vz || 0; f._snapAge = 0;
           lv.foes.push(f);
+          if (courier) lv.courier = f;
           if (kind === 'matriarch') {
             lv.boss = f;
             if (lv.plan?.rooms?.[room]?.kind === 'exit') f._exitBoss = true;
@@ -1831,21 +1852,29 @@
         }
       } else if (f) {
         if (hp < f.hp) { f.flash = 1; f.punch = Math.max(f.punch || 0, 0.85); f._hpShowT = Math.max(f._hpShowT || 0, 2.2); }
-        f.hp = hp; f.maxHp = maxHp; f.state = state; f.awake = !!awake;
+        const stChanged = f.state !== state || (pat && f.pattern !== pat);
+        f.hp = hp; f.maxHp = maxHp; f.state = state; f.awake = !!awake; f.courier = !!courier;
+        if (courier) lv.courier = f;
+        if (pat !== undefined) f.pattern = pat || '';
+        if (phase !== undefined) f.phase = phase || 0;
+        if (stChanged && typeof stT === 'number') f.t = stT;
         if (lv.time - (f._predAt || 0) >= 0.25) f._predHp = hp;
         f.scale = scale; f.champion = !!champion; f.alive = true; f.hidden = false;
         if (Math.hypot(x - f.x, z - f.z) > 6) { f.x = x; f.y = y; f.z = z; f.face = face; }
         f._tx = x; f._ty = y; f._tz = z; f._tface = face;
+        f._tvx = vx || 0; f._tvz = vz || 0; f._snapAge = 0;
       }
     }
 
     for (const f of lv.foes) {
       if (f.alive && f._netId && !seenNids.has(f._netId)) {
         f.hp = 0; f.alive = false; f.state = 'dead'; f.deadT = 0;
+        if (lv.courier === f) lv.courier = null;
         lv.fx.sparks?.(f.x, f.cy || 1, f.z, 0, 1, 0, 8, 6);
         lv.sfx?.(f.def?.die || 'robot_die', f.x, f.z, 0.7);
       }
     }
+    if (lv.courier && !lv.courier.alive) lv.courier = null;
 
     if (Array.isArray(snap.doors)) {
       let doorChanged = false;
@@ -1899,13 +1928,21 @@
     guestBlitzLeft = snap.blitz ?? -1;
   }
 
+  const FOE_STRIDE_LEN = { warden: 2.1, doll: 2.6, skitter: 2.4, ox: 2.35, bulwark: 1.9, mortar: 1.6, lancer: 2.8, tick: 0.9, auger: 1.4 };
+
   function applyGuestFrame(lv, dt) {
     if (!isGuest() || !lv) return;
     const kPos = 1 - Math.exp(-16 * dt);
     const kYaw = 1 - Math.exp(-18 * dt);
     for (const f of lv.foes) {
       if (!f.alive) { f.deadT = (f.deadT || 0) + dt; continue; }
+      const prevX = f.x, prevZ = f.z;
       if (f._tx !== undefined) {
+        f._snapAge = (f._snapAge || 0) + dt;
+        if (f._snapAge < 0.16 && ((f._tvx || 0) !== 0 || (f._tvz || 0) !== 0)) {
+          f._tx += (f._tvx || 0) * dt;
+          f._tz += (f._tvz || 0) * dt;
+        }
         f.x += (f._tx - f.x) * kPos;
         f.y += (f._ty - f.y) * kPos;
         f.z += (f._tz - f.z) * kPos;
@@ -1914,7 +1951,14 @@
         while (df < -Math.PI) df += Math.PI * 2;
         f.face += df * kYaw;
       }
+      const stepD = Math.hypot(f.x - prevX, f.z - prevZ);
+      const spd = Math.max(dt > 0 ? stepD / dt : 0, (f._snapAge || 0) < 0.25 ? Math.hypot(f._tvx || 0, f._tvz || 0) : 0);
+      f.vx = f._tvx || 0;
+      f.vz = f._tvz || 0;
+      f.moveSp = (f.moveSp || 0) + (spd - (f.moveSp || 0)) * Math.min(1, dt * 10);
+      f.walkPh = ((f.walkPh || 0) + dt * f.moveSp / (FOE_STRIDE_LEN[f.kind] || 2.2)) % 1;
       f.t = (f.t || 0) + dt;
+      f.animT = (f.animT || 0) + dt;
       f.flash = Math.max(0, (f.flash || 0) - dt * 5);
       f.punch = Math.max(0, (f.punch || 0) - dt * 7);
     }
@@ -1942,6 +1986,18 @@
       }
     }
     guestCheckPickups(lv);
+  }
+
+  function isLocalPaused() {
+    return !!document.querySelector('#pause.on, #settings.on, #howto.on');
+  }
+
+  function hasOpenP2p() {
+    if (activeTransport === 'lan') return true;
+    for (const rtc of rtcPeers.values()) {
+      if (rtc.fastDc && rtc.fastDc.readyState === 'open') return true;
+    }
+    return false;
   }
 
   function tick(lv, dt) {
@@ -1976,57 +2032,83 @@
 
     const lpNow = lv.player;
     const isRollingNow = !!(lpNow.alive && lpNow.rollU >= 0);
-    if (isRollingNow && !lastLocalRolling) sendAccum = SEND_INTERVAL;
+    const localPaused = isLocalPaused();
+    const fastRoute = hasOpenP2p();
+    const stateInterval = fastRoute ? SEND_INTERVAL : (1 / 16);
+    const worldInterval = fastRoute ? WORLD_INTERVAL : (1 / 12);
+    if (isRollingNow && !lastLocalRolling) sendAccum = stateInterval;
     lastLocalRolling = isRollingNow;
 
     sendAccum += dt;
-    if (sendAccum >= SEND_INTERVAL) {
-      sendAccum = 0;
+    if (sendAccum >= stateInterval) {
       const p = lv.player;
-      const ry = isRollingNow && (p.dashX || p.dashZ)
-        ? Math.round(Math.atan2(-p.dashX, -p.dashZ) * 1000) / 1000
-        : null;
-      sendGameMsg({
-        type: 'state',
-        x: Math.round(p.x * 1000) / 1000,
-        z: Math.round(p.z * 1000) / 1000,
-        yaw: Math.round(p.shownYaw() * 1000) / 1000,
-        vx: r2(p.vx), vz: r2(p.vz),
-        hp: Math.round(p.hp), maxHp: Math.round(p.maxHp),
-        gun: p.gun, skin: getMySkinId(),
-        roll: p.alive ? (p.rollU >= 0 ? r2(p.rollU) : -1) : -1,
-        ry,
-        alive: !!p.alive,
-        floor: lv.depth || 1
-      });
+      const sx = Math.round(p.x * 1000) / 1000;
+      const sz = Math.round(p.z * 1000) / 1000;
+      const syaw = Math.round(p.shownYaw() * 1000) / 1000;
+      const rollV = p.alive ? (p.rollU >= 0 ? r2(p.rollU) : -1) : -1;
+      const nowT = performance.now();
+      const unchanged = lastSentState && !fastRoute
+        && Math.abs(lastSentState.x - sx) < 0.01 && Math.abs(lastSentState.z - sz) < 0.01
+        && Math.abs(lastSentState.yaw - syaw) < 0.015
+        && lastSentState.hp === Math.round(p.hp) && lastSentState.roll === rollV
+        && lastSentState.gun === p.gun && lastSentState.paused === localPaused
+        && lastSentState.alive === !!p.alive && (nowT - lastSentState.t) < 350;
+      if (!unchanged) {
+        sendAccum = 0;
+        const ry = isRollingNow && (p.dashX || p.dashZ)
+          ? Math.round(Math.atan2(-p.dashX, -p.dashZ) * 1000) / 1000
+          : null;
+        lastSentState = { x: sx, z: sz, yaw: syaw, hp: Math.round(p.hp), roll: rollV, gun: p.gun, paused: localPaused, alive: !!p.alive, t: nowT };
+        sendGameMsg({
+          type: 'state',
+          x: sx, z: sz, yaw: syaw,
+          vx: r2(p.vx), vz: r2(p.vz),
+          hp: Math.round(p.hp), maxHp: Math.round(p.maxHp),
+          gun: p.gun, skin: getMySkinId(),
+          roll: rollV, ry,
+          alive: !!p.alive,
+          paused: localPaused,
+          floor: lv.depth || 1
+        });
+      }
     }
 
     if (isHost()) {
       syncSquadWeaponPickups(lv);
+      flushFoeBullets();
       worldAccum += dt;
-      if (worldAccum >= WORLD_INTERVAL) {
+      if (worldAccum >= worldInterval) {
         worldAccum = 0;
         sendWorldSnap(lv);
       }
     }
 
-    const kPos = 1 - Math.exp(-18 * dt);
-    const kYaw = 1 - Math.exp(-20 * dt);
+    const kPos = 1 - Math.exp(-16 * dt);
+    const kYaw = 1 - Math.exp(-18 * dt);
     const now = performance.now();
     for (const [id, p] of peers) {
-      if (now - p.lastSeen > 12000) { removePeer(id); continue; }
-      const predX = p.tx + p.vx * 0.025;
-      const predZ = p.tz + p.vz * 0.025;
+      if (now - p.lastSeen > 14000) { removePeer(id); continue; }
+      p.pktAge = Math.min(1, (p.pktAge || 0) + dt);
+      p.kickK = Math.max(0, (p.kickK || 0) - dt * 8);
+      if (p.alive && p.pktAge < 0.25 && (Math.abs(p.vx) > 0.08 || Math.abs(p.vz) > 0.08)) {
+        const nx = p.tx + p.vx * dt;
+        const nz = p.tz + p.vz * dt;
+        if (!lv.level?.free || lv.level.free(nx, nz, 0.24)) {
+          p.tx = nx;
+          p.tz = nz;
+        }
+      }
       const prevX = p.x, prevZ = p.z;
-      p.x += (predX - p.x) * kPos;
-      p.z += (predZ - p.z) * kPos;
+      p.x += (p.tx - p.x) * kPos;
+      p.z += (p.tz - p.z) * kPos;
       let dy = p.tyaw - p.yaw;
       while (dy > Math.PI) dy -= Math.PI * 2;
       while (dy < -Math.PI) dy += Math.PI * 2;
       p.yaw += dy * kYaw;
       const stepDist = Math.hypot(p.x - prevX, p.z - prevZ);
-      const spd = dt > 0 ? stepDist / dt : 0;
-      p.runK += (Math.min(1, spd / 5.5) - p.runK) * Math.min(1, dt * 10);
+      const velSpd = p.pktAge < 0.35 ? Math.hypot(p.vx, p.vz) : 0;
+      const effSpd = Math.max(dt > 0 ? stepDist / dt : 0, velSpd * 0.85);
+      p.runK += (Math.min(1, effSpd / 5.5) - p.runK) * Math.min(1, dt * 10);
       if (p.roll >= 0) {
         if (p._dustPending) {
           p._dustPending = false;
@@ -2036,7 +2118,8 @@
         p.roll = Math.min(1, p.roll + dt / 0.36);
         if (p.roll >= 1 && !p._rollActive) p.roll = -1;
       } else {
-        p.runPh = (p.runPh + stepDist * 0.65) % 1;
+        const strideLen = 0.56 + (0.26 - 0.56) * p.runK;
+        p.runPh = (p.runPh + Math.max(stepDist, effSpd * dt * 0.5) / Math.max(0.25, strideLen)) % 1;
       }
     }
 
@@ -2062,6 +2145,11 @@
         applyWorldSnap(lv, ev);
       } else if (ev.type === 'foe_bullet' && isGuest()) {
         if (ev.opt) lv.bullets.spawn(ev.x, ev.y, ev.z, ev.dx, lv.td && BulletSlowFn ? BulletSlowFn(ev.opt) : ev.opt);
+      } else if (ev.type === 'foe_bullets' && isGuest() && Array.isArray(ev.items)) {
+        for (const row of ev.items) {
+          const [bx, by, bz, bdx, bopt] = row;
+          if (bopt) lv.bullets.spawn(bx, by, bz, bdx, lv.td && BulletSlowFn ? BulletSlowFn(bopt) : bopt);
+        }
       } else if (ev.type === 'claim_pickup' && isHost()) {
         const pk = lv.pickups.find((x) => x._pid === ev.pid && !x.taken);
         if (pk && !grantedPids.has(pk._pid)) {
@@ -2089,6 +2177,8 @@
       } else if (ev.type === 'peer_banner' && isGuest()) {
         lv.events.push({ type: 'banner', title: ev.title, tone: ev.tone || 'info', sub: ev.sub });
       } else if (ev.type === 'peer_fire') {
+        const fp = peers.get(ev.from || ev.id);
+        if (fp) fp.kickK = 1;
         const col = Array.isArray(ev.tracer) ? ev.tracer : [1, 0.8, 0.5];
         lv.fx.tracer?.(ev.fx, ev.fy, ev.fz, ev.ex, ev.ey, ev.ez, col, ev.gun === 'lance' ? 0.14 : 0.07);
         lv.fx.flash?.(ev.fx, ev.fy, ev.fz, 1.6, 1.0, 0.45, 5, 0.06);
@@ -2179,6 +2269,31 @@
           b.hips.position.y = 0.72;
           b.hips.rotation.x = p.roll * Math.PI * 2;
         }
+      } else if (td?.poseRin) {
+        const prev = {
+          runPh: td.runPh, runK: td.runK, hipYaw: td.hipYaw, mvx: td.mvx, mvz: td.mvz,
+          backRun: td.backRun, gun: td.gun, low: td.low, kickK: td.kickK, dt: td.dt,
+          muzzle: td.muzzle ? td.muzzle.clone() : null
+        };
+        td.runPh = p.runPh || 0;
+        td.runK = p.runK || 0;
+        td.hipYaw = p.hipYaw || 0;
+        td.mvx = p.mvx ?? 0;
+        td.mvz = p.mvz ?? 1;
+        td.backRun = !!p.backRun;
+        td.gun = p.gun || 'hornet';
+        td.low = p.paused ? 0.5 : 0;
+        td.kickK = p.kickK || 0;
+        td.dt = Math.max(0.008, prev.dt || 0.016);
+        td.poseRin(o, p.vx, p.vz);
+        p.hipYaw = td.hipYaw;
+        p.mvx = td.mvx;
+        p.mvz = td.mvz;
+        p.backRun = td.backRun;
+        td.runPh = prev.runPh; td.runK = prev.runK; td.hipYaw = prev.hipYaw;
+        td.mvx = prev.mvx; td.mvz = prev.mvz; td.backRun = prev.backRun;
+        td.gun = prev.gun; td.low = prev.low; td.kickK = prev.kickK; td.dt = prev.dt;
+        if (prev.muzzle && td.muzzle) td.muzzle.copy(prev.muzzle);
       } else {
         const swing = Math.sin(p.runPh * Math.PI * 2) * 0.55 * p.runK;
         if (b.thigh_L) b.thigh_L.rotation.x = swing;
@@ -2254,7 +2369,7 @@
       }
     }
     const list = Array.from(byId.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    const sig = list.map((p) => `${p.id}|${p.name}|${p.skin}|${Math.round(p.hp ?? 100)}|${Math.round(p.maxHp ?? 100)}|${p.alive !== false}|${p.floor || myFloor}`).join(';') + `|${myFloor}|${pt}`;
+    const sig = list.map((p) => `${p.id}|${p.name}|${p.skin}|${Math.round(p.hp ?? 100)}|${Math.round(p.maxHp ?? 100)}|${p.alive !== false}|${p.paused ? 1 : 0}|${p.floor || myFloor}`).join(';') + `|${myFloor}|${pt}`;
     if (sig === lastSquadSig) return;
     lastSquadSig = sig;
 
@@ -2279,7 +2394,9 @@
         : `<img src="${escHtml(prev || './assets/skins/rin_classic.webp')}" alt="">`;
       const tagHtml = !alive
         ? `<span class="hc-sq-tag dead">${pt ? 'ABATIDO' : 'DOWN'}</span>`
-        : (p.floor && p.floor !== myFloor ? `<span class="hc-sq-tag">B${p.floor}</span>` : '');
+        : p.paused
+          ? `<span class="hc-sq-tag" style="background:rgba(255,193,77,0.22);color:#ffd24d;border:1px solid rgba(255,193,77,0.55)">${pt ? 'PAUSADO' : 'PAUSED'}</span>`
+          : (p.floor && p.floor !== myFloor ? `<span class="hc-sq-tag">B${p.floor}</span>` : '');
       return `
         <div class="hc-sq-card${alive ? '' : ' dead'}" style="border-left-color:${alive ? accent : '#ff4d66'}">
           <div class="hc-sq-av" style="border-color:${accent}">${avHtml}</div>
@@ -2310,7 +2427,7 @@
     const shop = window.__HC_SHOP;
     const seen = new Set();
 
-    const renderPlate = (key, name, hp, maxHp, alive, x, z, skinId, isSelf) => {
+    const renderPlate = (key, name, hp, maxHp, alive, x, z, skinId, isSelf, isPaused = false) => {
       seen.add(key);
       const pos = td.screenOf(x, 2.35, z);
       let el = plateEls.get(key);
@@ -2330,22 +2447,23 @@
       const col = sk?.portraitGlow || '#86ffbe';
       el.style.display = 'flex';
       el.style.transform = `translate(${Math.round(pos.x)}px, ${Math.round(pos.y)}px) translate(-50%, -100%)`;
-      el.querySelector('.cp-dot').style.background = col;
+      el.querySelector('.cp-dot').style.background = isPaused ? '#ffd24d' : col;
       const downTxt = isSelf && respawnTimer > 0
         ? `${name} (${Math.ceil(5.5 - respawnTimer)}s)`
         : `${name} (${isPt() ? 'ABATIDO' : 'DOWN'})`;
-      el.querySelector('.cp-nm span').textContent = alive ? name : downTxt;
+      const aliveTxt = isPaused ? `${name} · ${isPt() ? 'PAUSADO' : 'PAUSED'}` : name;
+      el.querySelector('.cp-nm span').textContent = alive ? aliveTxt : downTxt;
       const bar = el.querySelector('.cp-bar b');
       bar.style.width = `${pct}%`;
       bar.style.background = pct > 50 ? '#6effbe' : pct > 25 ? '#ffd24d' : '#ff4d66';
     };
 
     const lp = lv.player;
-    renderPlate('self', nickname, lp.hp, lp.maxHp, lp.alive, lp.x, lp.z, getMySkinId(), true);
+    renderPlate('self', nickname, lp.hp, lp.maxHp, lp.alive, lp.x, lp.z, getMySkinId(), true, isLocalPaused());
 
     for (const p of peers.values()) {
       if (p.floor !== myFloor) continue;
-      renderPlate(p.id, p.name, p.hp, p.maxHp, p.alive, p.x, p.z, p.skin, false);
+      renderPlate(p.id, p.name, p.hp, p.maxHp, p.alive, p.x, p.z, p.skin, false, !!p.paused);
     }
 
     for (const [key, el] of plateEls) {
@@ -2632,6 +2750,7 @@
       hp: Math.max(0, Math.round(lp?.hp ?? 100)),
       maxHp: Math.max(1, Math.round(lp?.maxHp ?? 100)),
       alive: lp ? !!lp.alive : true,
+      paused: isLocalPaused(),
       floor: myDepth,
       kills: selfSt.kills,
       score: selfSt.score,
@@ -2653,6 +2772,7 @@
         hp: Math.max(0, Math.round(p.hp ?? 100)),
         maxHp: Math.max(1, Math.round(p.maxHp ?? 100)),
         alive: p.alive !== false,
+        paused: !!p.paused,
         floor: p.floor || myDepth,
         kills: st.kills,
         score: st.score,
@@ -2690,7 +2810,11 @@
       const pTxt = r.ping != null ? `${r.ping} ms` : '—';
       const tags = (r.isHost ? `<span class="hc-tab-tag host">HOST</span>` : '')
         + (r.isSelf ? `<span class="hc-tab-tag">${pt ? 'VOCÊ' : 'YOU'}</span>` : '');
-      const statusTxt = r.alive ? `B${r.floor} · ${r.gun}` : (pt ? 'ABATIDO' : 'DOWN');
+      const statusTxt = !r.alive
+        ? (pt ? 'ABATIDO' : 'DOWN')
+        : r.paused
+          ? (pt ? 'PAUSADO' : 'PAUSED')
+          : `B${r.floor} · ${r.gun}`;
       return `
         <tr class="hc-tab-row${r.isSelf ? ' me' : ''}${r.alive ? '' : ' dead'}">
           <td><div class="hc-tab-nm"><span class="hc-tab-dot" style="color:${r.color};background:${r.color}"></span><span>${escHtml(r.name)}</span>${tags}</div></td>
@@ -2833,6 +2957,24 @@
     drawPeers,
     updateNameplates,
     clearNameplates,
+    getPeerRadarDots(floor) {
+      if (!inCoopMatch) return [];
+      const shop = window.__HC_SHOP;
+      const f = floor || lastLvRef?.depth || 1;
+      const out = [];
+      for (const p of peers.values()) {
+        if (p.floor !== f) continue;
+        const sk = shop?.getSkinById?.(p.skin || 'rin_classic');
+        out.push({
+          x: p.x, z: p.z, yaw: p.yaw || 0,
+          alive: p.alive !== false,
+          paused: !!p.paused,
+          name: p.name,
+          col: sk?.portraitGlow || '#53eeff'
+        });
+      }
+      return out;
+    },
     getScoreboard: getScoreboardRows,
     setTabVisible,
     renderCoop

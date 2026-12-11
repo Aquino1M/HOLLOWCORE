@@ -31,6 +31,16 @@
     }
   }
 
+  // Segment-to-point distance squared in XZ (prevents fast projectiles tunneling through foes)
+  function segDistSq(ax, az, bx, bz, cx, cz) {
+    const abx = bx - ax, abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 1e-8) return (cx - ax) ** 2 + (cz - az) ** 2;
+    const t = Math.max(0, Math.min(1, ((cx - ax) * abx + (cz - az) * abz) / lenSq));
+    const px = ax + abx * t, pz = az + abz * t;
+    return (cx - px) ** 2 + (cz - pz) ** 2;
+  }
+
   // Create a 128x128 procedural CanvasTexture without mipmap upload stalls
   function makeTex(TextureCtor, size, drawFn) {
     const c = document.createElement('canvas');
@@ -697,9 +707,10 @@
     const blades = [];
     for (let i = 0; i < count; i++) {
       const u = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
-      const hx = sx - fx * 0.45 + rx * u * 1.15;
+      let hx = sx - fx * 0.45 + rx * u * 1.15;
+      let hz = sz - fz * 0.45 + rz * u * 1.15;
+      if (lv.level && !lv.level.free(hx, hz, 0.16)) { hx = sx; hz = sz; }
       const hy = 1.65 + (1 - Math.abs(u)) * 0.65;
-      const hz = sz - fz * 0.45 + rz * u * 1.15;
 
       const grp = new T.Group();
       const mesh = new T.Mesh(geoCache.blade, bladeMat);
@@ -714,25 +725,41 @@
       blades.push({
         grp,
         x: hx, y: hy, z: hz,
-        launchAt: 0.16 + i * 0.065,
+        launchAt: 0.14 + i * 0.055,
+        flightT: 0,
         launched: false,
         done: false,
         vx: fx * 26, vy: -0.4, vz: fz * 26,
         target: null,
-        life: 0.75
+        life: 0.9
       });
     }
 
+    const scanTargets = (ox, oz) => {
+      const arr = lv.foes
+        .filter((f) => f.alive && !f.hidden && Math.hypot(f.x - ox, f.z - oz) < 26)
+        .sort((a, b) => {
+          const alos = lv.level?.los?.(ox, 1.15, oz, a.x, 1.15, a.z) ? 0 : 1;
+          const blos = lv.level?.los?.(ox, 1.15, oz, b.x, 1.15, b.z) ? 0 : 1;
+          if (alos !== blos) return alos - blos;
+          return Math.hypot(a.x - ox, a.z - oz) - Math.hypot(b.x - ox, b.z - oz);
+        });
+      return arr;
+    };
+
     let t = 0;
-    let livingCache = [];
-    let nextScanAt = 0;
+    let livingCache = scanTargets(sx, sz);
+    let nextScanAt = 0.12;
     activeFx.push({
       update(dt) {
         t += dt;
         let aliveCount = 0;
+        const pNow = lv.player;
+        const pxNow = doDmg && pNow ? pNow.x : sx;
+        const pzNow = doDmg && pNow ? pNow.z : sz;
         if (t >= nextScanAt) {
-          nextScanAt = t + 0.15;
-          livingCache = lv.foes.filter((f) => f.alive && !f.hidden && Math.hypot(f.x - sx, f.z - sz) < 22);
+          nextScanAt = t + 0.12;
+          livingCache = scanTargets(pxNow, pzNow);
         }
         const emitTracer = (frameParity & 1) === 0;
 
@@ -741,23 +768,28 @@
           if (b.done) continue;
           aliveCount++;
           if (t < b.launchAt) {
-            const pNow = lv.player;
-            const bx = doDmg && pNow ? pNow.x : sx;
-            const bz = doDmg && pNow ? pNow.z : sz;
             const u = (i / (blades.length - 1 || 1)) * 2 - 1;
-            b.x = bx - fx * 0.45 + rx * u * 1.15;
+            let hx = pxNow - fx * 0.45 + rx * u * 1.15;
+            let hz = pzNow - fz * 0.45 + rz * u * 1.15;
+            if (lv.level && !lv.level.free(hx, hz, 0.16)) { hx = pxNow; hz = pzNow; }
+            b.x = hx;
             b.y = 1.65 + (1 - Math.abs(u)) * 0.65 + Math.sin(t * 9 + i) * 0.08;
-            b.z = bz - fz * 0.45 + rz * u * 1.15;
+            b.z = hz;
             b.grp.position.set(b.x, b.y, b.z);
             const tgt = livingCache.length ? livingCache[i % livingCache.length] : null;
-            const tx = tgt ? tgt.x : bx + fx * 10;
+            const tx = tgt ? tgt.x : pxNow + fx * 10;
             const ty = tgt ? tgt.cy : 1.05;
-            const tz = tgt ? tgt.z : bz + fz * 10;
+            const tz = tgt ? tgt.z : pzNow + fz * 10;
             b.grp.lookAt(tx, ty, tz);
             continue;
           }
           if (!b.launched) {
             b.launched = true;
+            // Ensure blade never launches from inside a wall behind player
+            if (lv.level && !lv.level.free(b.x, b.z, 0.14)) {
+              b.x = pxNow;
+              b.z = pzNow;
+            }
             const tgt = livingCache.length ? livingCache[i % livingCache.length] : null;
             b.target = tgt;
             const tx = tgt ? tgt.x : b.x + fx * 14;
@@ -771,7 +803,12 @@
             lv.sfxGap?.('zap', b.x, b.z, 0.45, 0.04);
           }
 
+          b.flightT += dt;
           b.life -= dt;
+          if (!b.target || !b.target.alive) {
+            if (!livingCache.length) livingCache = scanTargets(b.x, b.z);
+            b.target = livingCache.find((f) => f.alive && !f.hidden) || null;
+          }
           if (b.target && b.target.alive) {
             const dx = b.target.x - b.x, dy = b.target.cy - b.y, dz = b.target.z - b.z;
             const d = Math.hypot(dx, dy, dz) || 1;
@@ -784,9 +821,12 @@
           if (emitTracer) lv.fx.tracer?.(b.x, b.y, b.z, nx, ny, nz, [0.4, 2.2, 1.35], 0.08);
 
           let hitFoe = null;
+          let bestHitD2 = Infinity;
           for (const f of lv.foes) {
             if (!f.alive || f.hidden) continue;
-            if (Math.hypot(f.x - nx, f.z - nz) < f.radius + 0.55) { hitFoe = f; break; }
+            const rHit = f.radius + 0.65;
+            const d2 = segDistSq(b.x, b.z, nx, nz, f.x, f.z);
+            if (d2 <= rHit * rHit && d2 < bestHitD2) { bestHitD2 = d2; hitFoe = f; }
           }
           if (hitFoe) {
             const hd = Math.hypot(b.vx, b.vz) || 1;
@@ -798,7 +838,7 @@
             continue;
           }
 
-          const wallBlocked = lv.level && !lv.level.free(nx, nz, 0.12);
+          const wallBlocked = b.flightT > 0.06 && lv.level && !lv.level.free(nx, nz, 0.12);
           if (wallBlocked || b.life <= 0 || ny <= 0.08) {
             if (wallBlocked && lv.level?.ray) {
               const spd = Math.hypot(b.vx, b.vz) || 1;
@@ -857,7 +897,7 @@
       halo.rotation.x = -Math.PI / 2;
       outer.frustumCulled = false; core.frustumCulled = false; halo.frustumCulled = false;
       grp.add(outer, core, halo);
-      const bx = sx + dx * 0.65, by = 1.08, bz = sz + dz * 0.65;
+      const bx = sx + dx * 0.28, by = 1.08, bz = sz + dz * 0.28;
       grp.position.set(bx, by, bz);
       vfxRoot.add(grp);
       return { grp, outer, x: bx, y: by, z: bz, dx, dz, speed: 23, age: 0, done: false };
@@ -885,11 +925,12 @@
           let impactHit = false;
           for (const f of lv.foes) {
             if (!f.alive || f.hidden) continue;
-            if (Math.hypot(f.x - nx, f.z - nz) < f.radius + 0.52) { impactHit = true; break; }
+            const rHit = f.radius + 0.6;
+            if (segDistSq(b.x, b.z, nx, nz, f.x, f.z) <= rHit * rHit) { impactHit = true; break; }
           }
 
           const m = safeRay(lv, b.x, b.y, b.z, b.dx, 0, b.dz, b.speed * dt + 0.35);
-          const hitWall = m && m.what !== 'none' && m.t <= b.speed * dt + 0.25;
+          const hitWall = !impactHit && b.age > 0.03 && m && m.what !== 'none' && m.t <= b.speed * dt + 0.25;
 
           if (impactHit || hitWall || b.age >= 0.58) {
             b.done = true;
@@ -934,6 +975,18 @@
     lv.fx.flash?.(sx, 0.9, sz, 2.0, 0.95, 0.35, 7, 0.32);
     lv.fx.shake?.(0.012, 0.28);
 
+    // Immediate point-blank quake hit so nearby enemies right in front/around Rin never get skipped
+    if (hit) {
+      const fx0 = -Math.sin(yaw), fz0 = -Math.cos(yaw);
+      for (const f of lv.foes) {
+        if (!f.alive || f.hidden || hitFoes.has(f)) continue;
+        if (Math.hypot(f.x - sx, f.z - sz) <= f.radius + 1.65) {
+          hitFoes.add(f);
+          hit(f, dmg, fx0, fz0, 2.4 * mult);
+        }
+      }
+    }
+
     if (!vfxRoot || !T || !geoCache) return;
 
     const lanes = slotIdx === 2 ? [-0.28, 0, 0.28] : [0];
@@ -949,16 +1002,20 @@
       const a = yaw + off;
       const fx = -Math.sin(a), fz = -Math.cos(a);
       const rx = Math.cos(a), rz = -Math.sin(a);
+      let wallStop = 0;
       for (let i = 0; i < perLane; i++) {
-        const dist = 1.15 + i * stepDist;
+        const dist = 1.05 + i * stepDist;
         const jitter = (Math.random() - 0.5) * 0.42;
         const px = sx + fx * dist + rx * jitter;
         const pz = sz + fz * dist + rz * jitter;
-        if (lv.level && !lv.level.free(px, pz, 0.18)) {
+        if (lv.level && !lv.level.free(px, pz, 0.16)) {
           const m = safeRay(lv, px - fx * 0.8, 0.85, pz - fz * 0.8, fx, 0, fz, 1.3);
           if (m && m.what !== 'none') addWallMark(m.x, 0.75, m.z, m.nx, m.ny, m.nz, 'scorch', 1.25);
-          break;
+          wallStop++;
+          if (wallStop >= 2) break;
+          continue;
         }
+        wallStop = 0;
         const grp = new T.Group();
         const rock = new T.Mesh(geoCache.rockSpike, rockMat);
         const magma = new T.Mesh(geoCache.rockSpike, magmaMat);
@@ -1133,6 +1190,15 @@
             continue;
           }
 
+          if (!m.tgt || !m.tgt.alive) {
+            let bestF = null, bestD = 24;
+            for (const f of lv.foes) {
+              if (!f.alive || f.hidden) continue;
+              const d = Math.hypot(f.x - m.prevX, f.z - m.prevZ);
+              if (d < bestD) { bestD = d; bestF = f; }
+            }
+            if (bestF) m.tgt = bestF;
+          }
           if (m.tgt && m.tgt.alive) {
             m.endX = m.tgt.x; m.endY = m.tgt.cy; m.endZ = m.tgt.z;
           }
@@ -1156,9 +1222,16 @@
             if (m.tgt && m.tgt.alive) {
               const dx = m.tgt.x - cx, dz = m.tgt.z - cz, d = Math.hypot(dx, dz) || 1;
               hit?.(m.tgt, dmg, dx / d, dz / d, 0.35);
-            } else if (m.hitWallInfo) {
-              const w = m.hitWallInfo;
-              addWallMark(w.x, Math.max(0.4, y), w.z, w.nx, w.ny, w.nz, 'scorch', 0.95);
+            } else if (hit) {
+              for (const f of lv.foes) {
+                if (!f.alive || f.hidden) continue;
+                const dx = f.x - x, dz = f.z - z, d = Math.hypot(dx, dz);
+                if (d <= 1.85 + f.radius) { hit(f, dmg * 0.85, dx / (d || 1), dz / (d || 1), 0.35); }
+              }
+              if (m.hitWallInfo) {
+                const w = m.hitWallInfo;
+                addWallMark(w.x, Math.max(0.4, y), w.z, w.nx, w.ny, w.nz, 'scorch', 0.95);
+              }
             }
           }
         }
@@ -1188,7 +1261,12 @@
 
     const living = lv.foes
       .filter((f) => f.alive && !f.hidden && Math.hypot(f.x - sx, f.z - sz) < 26)
-      .sort((a, b) => Math.hypot(a.x - sx, a.z - sz) - Math.hypot(b.x - sx, b.z - sz));
+      .sort((a, b) => {
+        const alos = lv.level?.los?.(sx, 1.15, sz, a.x, 1.15, a.z) ? 0 : 1;
+        const blos = lv.level?.los?.(sx, 1.15, sz, b.x, 1.15, b.z) ? 0 : 1;
+        if (alos !== blos) return alos - blos;
+        return Math.hypot(a.x - sx, a.z - sz) - Math.hypot(b.x - sx, b.z - sz);
+      });
 
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const rockMat = new T.Mat({ color: 0x30140a, transparent: true, opacity: 0.98, fog: false });
@@ -1201,7 +1279,7 @@
       const f = living.length ? living[i % living.length] : null;
       let tx = f ? f.x : sx + fx * (5.5 + i * 2.6);
       let tz = f ? f.z : sz + fz * (5.5 + i * 2.6);
-      if (lv.level && !lv.level.free(tx, tz, 0.3)) {
+      if (!f && lv.level && !lv.level.free(tx, tz, 0.3)) {
         const m = safeRay(lv, sx, 1.0, sz, fx, 0, fz, 12);
         if (m && m.what !== 'none') { tx = m.x - fx * 0.6; tz = m.z - fz * 0.6; }
       }
@@ -1228,11 +1306,11 @@
       vfxRoot.add(warn);
 
       meteors.push({
-        grp, warn,
+        grp, warn, tgt: f,
         tx, tz, startX, startY, startZ,
         prevX: startX, prevY: startY, prevZ: startZ,
-        delay: i * 0.18,
-        fallDur: 0.34,
+        delay: i * 0.16,
+        fallDur: 0.32,
         hitDone: false
       });
     }
@@ -1249,6 +1327,13 @@
           if (mt.hitDone) continue;
           pending++;
           const lt = t - mt.delay;
+          if (mt.tgt && mt.tgt.alive && lt < mt.fallDur * 0.45) {
+            mt.tx = mt.tgt.x;
+            mt.tz = mt.tgt.z;
+            mt.startX = mt.tx + 4.8;
+            mt.startZ = mt.tz - 6.8;
+            mt.warn.position.set(mt.tx, 0.05, mt.tz);
+          }
           mt.warn.rotation.z += dt * 2.2;
           if (lt < 0) {
             mt.grp.visible = false;
@@ -1315,7 +1400,8 @@
   function castSpell(lv, id, slotIdx, doDmg = true) {
     if (!lv || !lv.player) return false;
     const p = lv.player;
-    return playAt(lv, id, p.x, p.z, p.yaw, slotIdx, doDmg);
+    const yaw = typeof p.shownYaw === 'function' ? p.shownYaw() : p.yaw;
+    return playAt(lv, id, p.x, p.z, yaw, slotIdx, doDmg);
   }
 
   function playAt(lv, id, x, z, yaw, slotIdx, doDmg = false) {

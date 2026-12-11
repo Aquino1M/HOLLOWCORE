@@ -904,13 +904,19 @@
     }
     if (id === 'flare') {
       const prevArc = lv.arcCd, prevFlr = lv.flareCd, prevOd = lv.od;
+      const beforeN = lv.flares?.length || 0;
       withPowerImp(() => lv.throwFlare());
+      if (lv.flares && lv.flares.length > beforeN) {
+        const fl = lv.flares[lv.flares.length - 1];
+        if (fl) fl.dmgScale = pwrMult;
+      }
       lv.arcCd = prevArc; lv.flareCd = prevFlr; lv.od = prevOd;
       setCd();
       return;
     }
     if (id === 'overdrive') {
       const prevArc = lv.arcCd, prevFlr = lv.flareCd, prevOd = lv.od;
+      lv._odDmgMult = pwrMult;
       withPowerImp(() => lv.overdrive());
       lv.arcCd = prevArc; lv.flareCd = prevFlr; lv.od = prevOd;
       setCd();
