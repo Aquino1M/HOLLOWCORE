@@ -1087,7 +1087,8 @@
       prof.className = 'hc-title-profile';
       prof.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;position:relative;z-index:2;';
       const studioEl = titleEl.querySelector('.studio');
-      if (studioEl) titleEl.insertBefore(prof, studioEl);
+      if (studioEl && studioEl.parentNode === titleEl) titleEl.insertBefore(prof, studioEl);
+      else if (studioEl && studioEl.parentNode?.parentNode === titleEl) titleEl.insertBefore(prof, studioEl.parentNode);
       else titleEl.prepend(prof);
     }
     const pillStyle = 'display:inline-flex;align-items:center;gap:6px;padding:5px 11px;background:rgba(7,18,16,0.82);border:1px solid rgba(134,255,190,0.34);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#cdebe0;';
