@@ -1767,4 +1767,31 @@
     renderInventory,
     renderRankings
   };
+
+  // Start VibeJam floating badge collapsed as the compact pill ("bolinha") on startup
+  (() => {
+    const origAttach = Element.prototype.attachShadow;
+    if (typeof origAttach !== 'function') return;
+    let autoCollapsed = false;
+    Element.prototype.attachShadow = function (init) {
+      const sr = origAttach.call(this, init);
+      if (this.tagName === 'VIBEJAM-BADGE') {
+        window.__HC_VJ_BADGE_ROOT = sr;
+        if (!autoCollapsed) {
+          const mo = new MutationObserver(() => {
+            if (autoCollapsed) return;
+            const panel = sr.querySelector('.panel');
+            const pill = sr.querySelector('.pill');
+            if (panel && pill) {
+              autoCollapsed = true;
+              pill.click();
+              mo.disconnect();
+            }
+          });
+          mo.observe(sr, { childList: true, subtree: true });
+        }
+      }
+      return sr;
+    };
+  })();
 })();
