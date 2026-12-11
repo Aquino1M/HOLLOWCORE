@@ -331,14 +331,6 @@
     const minReq = Math.ceil(req / 60);
     const canRev = !!(playtime && playtime.unlocked && playtime.canReview);
 
-    const saveTxt = cloudStatus === 'loading'
-      ? (pt ? '☁ CARREGANDO SAVE...' : '☁ LOADING SAVE...')
-      : cloudStatus === 'saving'
-        ? (pt ? '☁ SALVANDO NA NUVEM...' : '☁ SAVING TO CLOUD...')
-        : cloudStatus === 'synced'
-          ? (pt ? '☁ SAVE NA NUVEM ATIVO' : '☁ CLOUD SAVE SYNCED')
-          : '';
-
     box.innerHTML = `
       <div class="vj-row">
         <span class="vj-mark on">● @${player.handle}</span>
@@ -346,7 +338,6 @@
       </div>
       <div class="vj-prog-bar"><i style="width:${pct}%"></i></div>
       <div class="vj-meta">${minDone}/${minReq} MIN · ${playtime?.reviewed ? (pt ? 'AVALIADO ✓' : 'REVIEWED ✓') : canRev ? (pt ? 'AVALIAÇÃO LIBERADA!' : 'REVIEW READY!') : (pt ? 'CONTANDO TEMPO' : 'TRACKING TIME')}</div>
-      ${saveTxt ? `<div class="vj-save-pill">${saveTxt}</div>` : ''}
       <div class="vj-actions">
         ${canRev ? `<button type="button" class="vj-btn primary" id="vj-rev-btn">${playtime.reviewed ? (pt ? 'EDITAR AVALIAÇÃO' : 'EDIT REVIEW') : (pt ? '★ AVALIAR' : '★ REVIEW')}</button>` : ''}
         <button type="button" class="vj-btn" id="vj-logout-btn">${pt ? 'SAIR' : 'LOGOUT'}</button>
