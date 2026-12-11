@@ -74,6 +74,7 @@
   let lastSoundCb = null;
   let onStartMatchCb = null;
   let onFloorSyncCb = null;
+  let onWonSyncCb = null;
   let pingTimer = null;
 
   // Authoritative sync state
@@ -98,6 +99,7 @@
   let joinedHostHint = null;
   let joinedAt = 0;
   let pendingSquadWarp = false;
+  let autoSyncFloor = 0;
 
   // Remote peers keyed by id & authoritative per-player scoreboard (id -> { kills, score })
   const peers = new Map();
@@ -703,6 +705,7 @@
     else if (out.type === 'skill') out.type = 'peer_skill';
     else if (out.type === 'banner') out.type = 'peer_banner';
     else if (out.type === 'floor') out.type = 'peer_floor';
+    else if (out.type === 'won') out.type = 'peer_won';
 
     if (out.type === 'peer_state') {
       out.id = myUid;
@@ -853,13 +856,13 @@
       case 'start': {
         const roomCode = currentRoom?.code || msg.room?.code || sbRoomCode || '';
         const matchKey = `${roomCode}:${msg.seed}`;
-        const alreadyStarted = inCoopMatch && startedMatchKey === matchKey;
+        const alreadyStarted = !msg.restart && inCoopMatch && startedMatchKey === matchKey;
         const msgFloor = msg.floor || 1;
         if (msg.room && !alreadyStarted) currentRoom = msg.room;
         if (currentRoom) {
           currentRoom.started = true;
           currentRoom.seed = msg.seed;
-          currentRoom.floor = Math.max(currentRoom.floor || 1, msgFloor);
+          currentRoom.floor = msg.restart ? msgFloor : Math.max(currentRoom.floor || 1, msgFloor);
         }
         inCoopMatch = true;
         statusError = '';
@@ -873,9 +876,11 @@
           break;
         }
         startedMatchKey = matchKey;
+        autoSyncFloor = 0;
         if (currentRoom?.hostId && currentRoom.hostId !== myUid) pendingSquadWarp = true;
         respawnTimer = 0;
         pendingEvents.length = 0;
+        grantedPids.clear();
         playerScoreboard.clear();
         activeAttackerId = null;
         setTabVisible(false);
@@ -922,6 +927,12 @@
       case 'peer_floor':
         if (inCoopMatch && msg.floor) {
           onFloorSyncCb?.(msg.floor);
+        }
+        break;
+
+      case 'peer_won':
+        if (inCoopMatch && isGuest()) {
+          onWonSyncCb?.(msg);
         }
         break;
     }
@@ -1214,9 +1225,15 @@
     guestLockInfo = null;
     guestBlitzLeft = -1;
     respawnTimer = 0;
+    autoSyncFloor = 0;
     nextNetId = 1;
     nextPid = 1;
     grantedPids.clear();
+    if (lv?.depth) {
+      for (let i = pendingEvents.length - 1; i >= 0; i--) {
+        if (pendingEvents[i].floor && pendingEvents[i].floor < lv.depth) pendingEvents.splice(i, 1);
+      }
+    }
     if (!inCoopMatch || !lv) return;
 
     if (!lv._coopKillHooked && typeof lv.onKill === 'function') {
@@ -1429,6 +1446,25 @@
       if (currentRoom.hostId === myUid) trackSbLobbyRoom();
       sendGameMsg({ type: 'floor', floor });
     }
+  }
+
+  function notifyWon(lv) {
+    if (!inCoopMatch || !isHost()) return;
+    sendGameMsg({ type: 'won', score: Math.round(lv?.score || 0), floors: lv?.stats?.floors || 9 });
+  }
+
+  function restartMatch(seed, floor = 1) {
+    if (!currentRoom || !isHost()) return;
+    currentRoom.seed = seed;
+    currentRoom.floor = floor;
+    currentRoom.started = true;
+    if (activeTransport === 'supabase') {
+      trackSbRoomPresence();
+      trackSbLobbyRoom();
+    }
+    const pkt = { type: 'start', seed, floor, restart: true, room: currentRoom };
+    sendGameMsg(pkt);
+    handleGameTransportMsg(pkt);
   }
 
   function sendFire(lv, fx, fy, fz, ex, ey, ez, gun, tracer, hitWall, nx, ny, nz) {
@@ -1808,11 +1844,15 @@
         respawnTimer = 0;
         const alivePeer = Array.from(peers.values()).find((p) => p.alive && p.floor === (lv.depth || 1));
         if (alivePeer) {
+          const safe = findSafeSpotNear(lv, alivePeer.x, alivePeer.z);
           lv.player.alive = true;
           lv.player.hp = Math.round(lv.player.maxHp * 0.65);
-          lv.player.x = alivePeer.x;
-          lv.player.z = alivePeer.z;
+          lv.player.x = safe.x;
+          lv.player.z = safe.z;
+          lv.player.vx = 0;
+          lv.player.vz = 0;
           lv.player.ghostT = 2.5;
+          lv.td?.snap?.();
           lv.mode = 'play';
           lv.modeT = 0;
           lv.sfx?.('implant', lv.player.x, lv.player.z, 0.9);
@@ -1892,6 +1932,16 @@
 
     trySquadWarp(lv);
     unstickPlayerFromDoors(lv);
+
+    if (isGuest()) {
+      const hostPeer = currentRoom?.hostId ? peers.get(currentRoom.hostId) : null;
+      const targetFloor = hostPeer?.floor || 0;
+      if (targetFloor > (lv.depth || 1) && autoSyncFloor < targetFloor) {
+        autoSyncFloor = targetFloor;
+        onFloorSyncCb?.(targetFloor);
+        return;
+      }
+    }
 
     while (pendingEvents.length) {
       const ev = pendingEvents.shift();
@@ -2540,15 +2590,17 @@
     get nickname() { return nickname; },
     get routeInfo() { return getBestRouteInfo(); },
     setEngineRefs,
-    setCallbacks({ onStartMatch, onFloorSync }) {
+    setCallbacks({ onStartMatch, onFloorSync, onWonSync }) {
       onStartMatchCb = onStartMatch;
       onFloorSyncCb = onFloorSync;
+      onWonSyncCb = onWonSync || null;
     },
     connect,
     createRoom,
     joinRoom,
     leaveRoom,
     startMission,
+    restartMatch,
     setRoutePref,
     saveNickname,
     getAllPlayers,
@@ -2557,6 +2609,7 @@
     onStartSolo,
     onQuitToTitle,
     notifyFloor,
+    notifyWon,
     notifyHostPickupTaken,
     sendFire,
     sendHitFoe,
