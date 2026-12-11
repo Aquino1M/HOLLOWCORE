@@ -959,12 +959,39 @@
     return lastRunResult;
   }
 
+  function escTitle(s) {
+    return String(s || '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
   function refreshTitleMeta() {
+    const titleEl = document.querySelector('#title');
     const el = document.querySelector('#title .meta-bar');
-    if (!el) return;
+    if (!el || !titleEl) return;
     const pt = isPt();
     const best = String(state.bestScore).padStart(6, '0');
     const sk = getActiveSkin();
+    const vjHandle = window.__HC_VJ?.player?.handle;
+    let nick = vjHandle ? `@${vjHandle}` : (window.__HC_COOP?.nickname || '');
+    if (!nick) {
+      try { nick = localStorage.getItem('hollowcore.coop.nick') || 'OPERATIVO'; } catch { nick = 'OPERATIVO'; }
+    }
+
+    let prof = titleEl.querySelector('.hc-title-profile');
+    if (!prof) {
+      prof = document.createElement('div');
+      prof.className = 'hc-title-profile';
+      prof.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;position:relative;z-index:2;';
+      const studioEl = titleEl.querySelector('.studio');
+      if (studioEl) titleEl.insertBefore(prof, studioEl);
+      else titleEl.prepend(prof);
+    }
+    const pillStyle = 'display:inline-flex;align-items:center;gap:6px;padding:5px 11px;background:rgba(7,18,16,0.78);border:1px solid rgba(134,255,190,0.34);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#cdebe0;';
+    prof.innerHTML = `
+      <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'JOGADOR' : 'PLAYER'}</span> <b style="color:#86ffbe">${escTitle(nick)}</b></span>
+      <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'CRÉDITOS' : 'CREDITS'}</span> <b style="color:#ffe082">${state.credits} CR</b></span>
+      <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'RECORDE' : 'BEST'}</span> <b style="color:#e9f4ec">${best}</b></span>
+    `;
+
     const slotLabel = (i) => {
       const id = state.slots[i];
       if (!id) return '—';
@@ -972,8 +999,8 @@
       return it ? it[pt ? 'hudPt' : 'hudEn'] : '—';
     };
     el.innerHTML = pt
-      ? `<span>RECORDE <b>${best}</b></span><span>CRÉDITOS <b>${state.credits} CR</b></span><span>Q/E/F <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.namePt}</b></span>`
-      : `<span>BEST SCORE <b>${best}</b></span><span>CREDITS <b>${state.credits} CR</b></span><span>Q/E/F <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.nameEn}</b></span>`;
+      ? `<span>Q/E/F <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.namePt}</b></span>`
+      : `<span>Q/E/F <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.nameEn}</b></span>`;
   }
 
   function statsHtml(item, pt) {
