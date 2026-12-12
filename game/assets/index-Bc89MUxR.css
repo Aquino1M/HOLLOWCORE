@@ -207,3 +207,43 @@
 #loading .bar{position:relative;z-index:2;width:min(520px,78vw);height:7px;margin-top:0;border-radius:99px;background:rgba(4,18,16,.88);border:1px solid rgba(134,255,190,.52);box-shadow:0 0 20px rgba(134,255,190,.24);overflow:hidden}
 #loading .bar i{display:block;height:100%;background:linear-gradient(90deg,#2ee6a6,#86ffbe,#d4ffe9);box-shadow:0 0 14px rgba(134,255,190,.85);transition:width .22s ease}
 #loading .what{position:relative;z-index:2;margin-top:11px;font-size:12px;font-weight:700;letter-spacing:.24em;color:#e0fff3;text-shadow:0 2px 10px rgba(0,0,0,.95)}
+
+/* Custom Crosshair Color + Reload Arc + Low Ammo */
+.cross i{background:var(--cross-col,#86ffbe)!important;box-shadow:0 0 2px #000d,0 0 6px var(--cross-col,rgba(134,255,190,.45))!important}
+.cross.target i{filter:brightness(1.28) drop-shadow(0 0 5px var(--cross-col,#86ffbe))}
+.cross.rel::after{content:"";position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;border:2px solid rgba(255,255,255,.15);border-top-color:var(--cross-col,#86ffbe);animation:hcSpin .7s linear infinite;pointer-events:none}
+.cross.low::before{content:"!";position:absolute;left:13px;top:-18px;font:700 11px/1 var(--mono);color:#ff5468;text-shadow:0 0 6px rgba(255,84,104,.85)}
+@keyframes hcSpin{to{transform:rotate(360deg)}}
+
+/* Settings Scroll + Crosshair Color Picker + Controls Keybind Mapper */
+#settings{overflow-y:auto;justify-content:flex-start;padding-top:max(28px,calc(24px + var(--st)));padding-bottom:max(28px,calc(24px + var(--sb)))}
+#settings .settings{width:min(94vw,560px);margin-top:16px}
+#settings .menu{margin-top:18px;flex-shrink:0}
+.cross-picks{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cross-swatch{width:20px;height:20px;border-radius:3px;border:1.5px solid rgba(255,255,255,.28);cursor:pointer;padding:0;transition:transform .12s,border-color .12s}
+.cross-swatch.on{border-color:#fff;transform:scale(1.16);box-shadow:0 0 8px currentColor}
+.cross-color-in{width:26px;height:22px;padding:0;border:1px solid var(--gline);background:transparent;cursor:pointer;border-radius:3px}
+.kb-section{grid-column:1/-1;margin-top:10px;padding-top:12px;border-top:1px solid rgba(134,255,190,.22)}
+.kb-hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:12px;font-weight:700;letter-spacing:.16em;color:#86ffbe}
+.kb-reset{font-family:var(--mono);font-size:10px;letter-spacing:.12em;padding:4px 9px;background:rgba(255,181,77,.12);border:1px solid rgba(255,181,77,.48);color:#ffd24d;cursor:pointer}
+.kb-reset:hover{background:rgba(255,181,77,.25)}
+.kb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 14px}
+@media (max-width:560px){.kb-grid{grid-template-columns:1fr}}
+.kb-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;background:rgba(4,15,14,.78);border:1px solid rgba(134,255,190,.18);border-radius:3px;font-size:11px;letter-spacing:.09em}
+.kb-btn{font-family:var(--mono);font-size:11px;font-weight:700;min-width:74px;padding:4px 8px;background:rgba(134,255,190,.1);border:1px solid rgba(134,255,190,.48);color:#dffff1;cursor:pointer;text-align:center;letter-spacing:.08em}
+.kb-btn:hover{background:rgba(134,255,190,.22)}
+.kb-btn.wait{background:rgba(255,210,77,.2);border-color:#ffd24d;color:#ffd24d;animation:hcFpsPulse .7s ease-in-out infinite}
+@keyframes hcFpsPulse{0%,100%{opacity:1}50%{opacity:.55}}
+
+/* Optional FPS Pill, Floating Damage Numbers & Rankings Filters */
+#fps-hud{position:fixed;top:calc(14px + var(--st));right:calc(var(--u) * 13 + 28px + var(--sr));z-index:15;display:none;padding:4px 8px;background:rgba(3,10,11,.88);border:1px solid rgba(134,255,190,.45);font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.12em;color:#86ffbe;pointer-events:none}
+#fps-hud.on{display:block}
+body.coop-on #fps-hud{top:calc(38px + var(--st))}
+#hc-dmg-layer{position:fixed;inset:0;pointer-events:none;z-index:12;overflow:hidden}
+.hc-dmg{position:fixed;font-family:var(--mono);font-weight:700;font-size:13px;color:#e9fff4;text-shadow:0 1px 4px #000,0 0 6px rgba(0,0,0,.9);transform:translate(-50%,-50%);will-change:transform,opacity;animation:hcDmgUp .65s ease-out forwards}
+.hc-dmg.crit{font-size:16px;color:#ffd24d;text-shadow:0 1px 5px #000,0 0 10px rgba(255,190,60,.85)}
+@keyframes hcDmgUp{0%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}100%{opacity:0;transform:translate(-50%,-160%) scale(.92)}}
+.rk-filters{display:flex;gap:6px;flex-wrap:wrap}
+.rk-fbtn{font-family:var(--mono);font-size:10px;letter-spacing:.12em;padding:4px 9px;background:rgba(7,20,18,.88);border:1px solid rgba(134,255,190,.3);color:#9fd8be;cursor:pointer}
+.rk-fbtn.on{background:rgba(134,255,190,.18);border-color:#86ffbe;color:#fff}
+.hc-edge-arrow{position:fixed;z-index:14;pointer-events:none;display:flex;align-items:center;gap:4px;padding:3px 7px;background:rgba(3,12,11,.88);border:1.5px solid #86ffbe;border-radius:3px;font-family:var(--mono);font-size:10px;font-weight:700;color:#e8fff4;box-shadow:0 2px 10px rgba(0,0,0,.6);transform:translate(-50%,-50%)}

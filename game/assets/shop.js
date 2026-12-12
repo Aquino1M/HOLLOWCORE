@@ -834,39 +834,59 @@
     return mesh;
   }
 
-  // Sync the 3 HUD skill boxes (.skill.arc = Q, .skill.flare = E, .skill.od = F)
+  // Sync the 3 HUD skill boxes (.skill.arc, .skill.flare, .skill.od) AND Mobile Touch buttons (.tbtn)
   function syncHudSkills() {
     const selectors = ['.hud .skill.arc', '.hud .skill.flare', '.hud .skill.od'];
+    const touchSelectors = ['.tbtn.tarc', '.tbtn.tflare', '.tbtn.tover'];
     const pt = isPt();
+    const fillIconContainer = (el, item) => {
+      if (!el) return;
+      el.querySelectorAll('img, svg.hud-ico3d').forEach((n) => n.remove());
+      if (item) {
+        const iconSrc = item.nativeIcon || `./assets/ui/powers/${item.id}.webp`;
+        const img1 = document.createElement('img');
+        img1.src = iconSrc;
+        img1.alt = '';
+        img1.draggable = false;
+        const img2 = document.createElement('img');
+        img2.className = 'lit';
+        img2.src = iconSrc;
+        img2.alt = '';
+        img2.draggable = false;
+        el.prepend(img1, img2);
+      }
+    };
     selectors.forEach((sel, idx) => {
       const root = document.querySelector(sel);
-      if (!root) return;
       const id = state.slots[idx];
       const item = id ? ITEMS.find((x) => x.id === id) : null;
-      root.classList.toggle('empty-slot', !item);
-      const nm = root.querySelector('.nm');
-      if (nm) {
-        nm.dataset.i18nEn = item ? item.hudEn : 'EMPTY';
-        nm.textContent = item ? (pt ? item.hudPt : item.hudEn) : (pt ? 'VAZIO' : 'EMPTY');
-      }
-      const ico = root.querySelector('.ico');
-      if (ico) {
-        ico.querySelectorAll('img, svg.hud-ico3d').forEach((n) => n.remove());
-        if (item) {
-          const iconSrc = item.nativeIcon || `./assets/ui/powers/${item.id}.webp`;
-          const img1 = document.createElement('img');
-          img1.src = iconSrc;
-          img1.alt = '';
-          img1.draggable = false;
-          const img2 = document.createElement('img');
-          img2.className = 'lit';
-          img2.src = iconSrc;
-          img2.alt = '';
-          img2.draggable = false;
-          ico.prepend(img1, img2);
+      if (root) {
+        root.classList.toggle('empty-slot', !item);
+        const nm = root.querySelector('.nm');
+        if (nm) {
+          nm.dataset.i18nEn = item ? item.hudEn : 'EMPTY';
+          nm.textContent = item ? (pt ? item.hudPt : item.hudEn) : (pt ? 'VAZIO' : 'EMPTY');
         }
+        fillIconContainer(root.querySelector('.ico'), item);
+      }
+      const tbtn = document.querySelector(touchSelectors[idx]);
+      if (tbtn) {
+        tbtn.style.opacity = item ? '' : '0.32';
+        fillIconContainer(tbtn, item);
       }
     });
+  }
+
+  function emitSkinDashTrail(lv) {
+    if (!lv?.player || !lv?.fx) return;
+    const skId = state.activeSkin || 'rin_classic';
+    const p = lv.player;
+    const dx = -(p.dashX || 0) * 1.4, dz = -(p.dashZ || 0) * 1.4;
+    if (skId === 'rin_ninja') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 3, 4.2, 0.9, [0.35, 2.2, 1.3]);
+    else if (skId === 'rin_crimson') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 3, 4.2, 0.9, [2.4, 0.4, 0.55]);
+    else if (skId === 'rin_cyber') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 3, 4.2, 0.9, [1.5, 0.5, 2.5]);
+    else if (skId === 'rin_frost') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 3, 4.2, 0.9, [0.6, 2.1, 2.5]);
+    else if (skId === 'rin_gold') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 4, 4.6, 1.0, [2.5, 2.0, 0.5]);
   }
 
   // Execute the active power equipped in slotIdx (0=Q, 1=E, 2=F)
@@ -1032,6 +1052,16 @@
     runBankedFloor = 0;
   }
 
+  function addBonusCredits(amt) {
+    const add = Math.max(0, Math.round(Number(amt) || 0));
+    if (!add) return state.credits;
+    state.credits = (state.credits || 0) + add;
+    runBankedCredits += add;
+    saveState();
+    refreshTitleMeta();
+    return state.credits;
+  }
+
   function bankFloorClear(floor, score) {
     const fl = Math.max(1, Math.floor(Number(floor) || 1));
     const sc = Math.max(0, Math.round(score || 0));
@@ -1132,9 +1162,10 @@
       const it = ITEMS.find((x) => x.id === id);
       return it ? it[pt ? 'hudPt' : 'hudEn'] : '—';
     };
+    const keyStr = (window.__HC_KEYS?.slotLabels?.() || SLOT_KEYS).join('/');
     el.innerHTML = pt
-      ? `<span>Q/E/F <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.namePt}</b></span>`
-      : `<span>Q/E/F <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.nameEn}</b></span>`;
+      ? `<span>${escTitle(keyStr)} <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.namePt}</b></span>`
+      : `<span>${escTitle(keyStr)} <b>${slotLabel(0)} · ${slotLabel(1)} · ${slotLabel(2)}</b></span><span>SKIN <b>${sk.nameEn}</b></span>`;
   }
 
   function ensureShopUpgradeStyles() {
@@ -1671,54 +1702,93 @@
       isMe: true
     });
 
-    const list = Array.from(rowsByKey.values()).sort((a, b) => (b.score - a.score) || (b.floor - a.floor) || a.name.localeCompare(b.name));
-
-    if (!body) return;
-    if (!list.length) {
-      body.innerHTML = `<div class="rk-msg">${pt ? 'NENHUM REGISTRO ENCONTRADO AINDA.' : 'NO RECORDS YET.'}</div>`;
-      return;
-    }
-
-    const htmlRows = list.map((r, idx) => {
-      const pos = idx + 1;
-      const posCls = pos === 1 ? 'p1' : pos === 2 ? 'p2' : pos === 3 ? 'p3' : '';
-      const sk = SKINS.find((s) => s.id === r.skin) || SKINS[0];
-      const prev = sk?.art || SKIN_3D_PREVIEWS[r.skin] || SKIN_ICONS[r.skin] || SKIN_ICONS.rin_classic;
-      const avHtml = prev && prev.trim().startsWith('<svg')
-        ? prev
-        : `<img src="${escTitle(prev || './assets/skins/rin_classic.webp')}" alt="">`;
-      const floorTxt = r.floor > 0 ? `B${r.floor}` : '—';
-      return `
-        <tr class="rk-row${r.isMe ? ' me' : ''}">
-          <td class="rk-pos ${posCls}">#${pos}</td>
-          <td>
-            <div class="rk-user">
-              <div class="rk-av" style="border-color:${sk?.portraitGlow || 'rgba(134,255,190,.45)'}">${avHtml}</div>
-              <div>
-                <div class="rk-nm">${escTitle(r.name)}${r.isMe ? `<span class="rk-you">${pt ? 'VOCÊ' : 'YOU'}</span>` : ''}</div>
-                <div class="rk-sub">${escTitle(r.sub)}</div>
+    let rkFilter = 'score'; // 'score' | 'floor' | 'vibejam'
+    const drawFilteredRankings = (rawRows) => {
+      if (!body) return;
+      let filtered = rawRows;
+      if (rkFilter === 'vibejam') {
+        filtered = rawRows.filter((r) => !String(r.key).startsWith('guest_'));
+      }
+      const sorted = [...filtered].sort((a, b) => {
+        if (rkFilter === 'floor') return (b.floor - a.floor) || (b.score - a.score) || a.name.localeCompare(b.name);
+        return (b.score - a.score) || (b.floor - a.floor) || a.name.localeCompare(b.name);
+      });
+      const myRankIdx = sorted.findIndex((r) => r.isMe);
+      if (bar) {
+        const rankPill = myRankIdx >= 0 ? `<span>${pt ? 'SUA POSIÇÃO' : 'YOUR RANK'}: <b>#${myRankIdx + 1}</b></span>` : '';
+        bar.innerHTML = `
+          ${rankPill}
+          <span>${pt ? 'SEU RECORDE' : 'YOUR BEST'}: <b>${String(state.bestScore || 0).padStart(6, '0')}</b></span>
+          <span>${pt ? 'ANDAR MÁX' : 'MAX FLOOR'}: <b>B${state.bestFloor || 0}</b></span>
+          <div class="rk-filters">
+            <button type="button" class="rk-fbtn ${rkFilter === 'score' ? 'on' : ''}" data-rk="score">${pt ? 'PONTOS' : 'SCORE'}</button>
+            <button type="button" class="rk-fbtn ${rkFilter === 'floor' ? 'on' : ''}" data-rk="floor">${pt ? 'ANDAR MÁX' : 'FLOOR'}</button>
+            <button type="button" class="rk-fbtn ${rkFilter === 'vibejam' ? 'on' : ''}" data-rk="vibejam">VIBEJAM</button>
+          </div>
+          <button type="button" class="rk-refresh">${pt ? 'ATUALIZAR' : 'REFRESH'}</button>
+        `;
+        bar.querySelectorAll('.rk-fbtn').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            rkFilter = btn.dataset.rk || 'score';
+            onSound?.('ui_tap');
+            drawFilteredRankings(rawRows);
+          });
+        });
+        bar.querySelector('.rk-refresh')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          onSound?.('ui_tap');
+          renderRankings(container, onSound);
+        });
+      }
+      if (!sorted.length) {
+        body.innerHTML = `<div class="rk-msg">${pt ? 'NENHUM REGISTRO ENCONTRADO AINDA.' : 'NO RECORDS YET.'}</div>`;
+        return;
+      }
+      const htmlRows = sorted.map((r, idx) => {
+        const pos = idx + 1;
+        const posCls = pos === 1 ? 'p1' : pos === 2 ? 'p2' : pos === 3 ? 'p3' : '';
+        const sk = SKINS.find((s) => s.id === r.skin) || SKINS[0];
+        const prev = sk?.art || SKIN_3D_PREVIEWS[r.skin] || SKIN_ICONS[r.skin] || SKIN_ICONS.rin_classic;
+        const avHtml = prev && prev.trim().startsWith('<svg')
+          ? prev
+          : `<img src="${escTitle(prev || './assets/skins/rin_classic.webp')}" alt="">`;
+        const floorTxt = r.floor > 0 ? `B${r.floor}` : '—';
+        return `
+          <tr class="rk-row${r.isMe ? ' me' : ''}">
+            <td class="rk-pos ${posCls}">#${pos}</td>
+            <td>
+              <div class="rk-user">
+                <div class="rk-av" style="border-color:${sk?.portraitGlow || 'rgba(134,255,190,.45)'}">${avHtml}</div>
+                <div>
+                  <div class="rk-nm">${escTitle(r.name)}${r.isMe ? `<span class="rk-you">${pt ? 'VOCÊ' : 'YOU'}</span>` : ''}</div>
+                  <div class="rk-sub">${escTitle(r.sub)}</div>
+                </div>
               </div>
-            </div>
-          </td>
-          <td class="num"><span class="rk-floor">${floorTxt}</span></td>
-          <td class="num"><span class="rk-score">${String(r.score).padStart(6, '0')}</span></td>
-        </tr>
-      `;
-    }).join('');
-
-    body.innerHTML = `
-      <table class="rk-tbl">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>${pt ? 'JOGADOR' : 'PLAYER'}</th>
-            <th class="num">${pt ? 'ANDAR MÁXIMO' : 'MAX FLOOR'}</th>
-            <th class="num">${pt ? 'PONTOS' : 'SCORE'}</th>
+            </td>
+            <td class="num"><span class="rk-floor">${floorTxt}</span></td>
+            <td class="num"><span class="rk-score">${String(r.score).padStart(6, '0')}</span></td>
           </tr>
-        </thead>
-        <tbody>${htmlRows}</tbody>
-      </table>
-    `;
+        `;
+      }).join('');
+
+      body.innerHTML = `
+        <table class="rk-tbl">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>${pt ? 'JOGADOR' : 'PLAYER'}</th>
+              <th class="num">${pt ? 'ANDAR MÁXIMO' : 'MAX FLOOR'}</th>
+              <th class="num">${pt ? 'PONTOS' : 'SCORE'}</th>
+            </tr>
+          </thead>
+          <tbody>${htmlRows}</tbody>
+        </table>
+      `;
+    };
+
+    const list = Array.from(rowsByKey.values());
+    drawFilteredRankings(list);
   }
 
   window.__HC_SHOP = {
@@ -1744,6 +1814,7 @@
     generateSkinPreviews,
     createVibeJamPoster,
     syncHudSkills,
+    emitSkinDashTrail,
     castSlot,
     MAX_POWER_LV,
     getPowerLevel,
@@ -1758,6 +1829,7 @@
     buyOrEquipSkin,
     applyLoadout,
     resetRunBank,
+    addBonusCredits,
     bankFloorClear,
     recordRun,
     exportSave,

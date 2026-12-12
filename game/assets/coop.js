@@ -1180,15 +1180,25 @@
   let lastSquadSig = '';
   let reviveTagEl = null;
   let lastReviveSig = '';
+  const edgeEls = new Map();
   const REVIVE_RANGE = 3.6;
   const AUTO_RESPAWN_SEC = 18;
+
+  function getReviveKey() {
+    const code = window.__HC_KEYS?.get?.()?.revive || 'KeyG';
+    const label = window.__HC_KEYS?.label?.(code) || 'G';
+    return { code, label };
+  }
 
   function clearNameplates() {
     for (const el of plateEls.values()) el.remove();
     plateEls.clear();
+    for (const el of edgeEls.values()) el.remove();
+    edgeEls.clear();
     if (netHudEl) { netHudEl.remove(); netHudEl = null; }
     if (squadPanelEl) { squadPanelEl.remove(); squadPanelEl = null; lastSquadSig = ''; }
     if (reviveTagEl) { reviveTagEl.remove(); reviveTagEl = null; lastReviveSig = ''; }
+    document.body?.classList?.remove('coop-on');
     setTabVisible(false);
     if (tabEl) { tabEl.remove(); tabEl = null; }
   }
@@ -1216,9 +1226,11 @@
     }
     // Update in-game HUD ping pill during Co-op match
     if (!inCoopMatch) {
+      document.body?.classList?.remove('coop-on');
       if (netHudEl) { netHudEl.remove(); netHudEl = null; }
       return;
     }
+    document.body?.classList?.add('coop-on');
     const root = ensurePlatesRoot();
     if (!netHudEl) {
       netHudEl = document.createElement('div');
@@ -1609,6 +1621,7 @@
 
   function sendHitFoe(lv, foe, dmg, dx, dz) {
     if (!inCoopMatch || applyingRemoteDamage || !foe || !isGuest()) return;
+    window.__HC_DMG?.spawn?.(foe.x, (foe.def?.half || .8) * 1.5, foe.z, dmg, dmg >= 45);
     sendGameMsg({
       type: 'hit_foe',
       nid: foe._netId || 0,
@@ -2115,24 +2128,25 @@
     }
     const pt = isPt();
     const lp = lv.player;
+    const rk = getReviveKey();
     let sig = 'off';
     let html = '';
     let waitMode = false;
 
     if (!lp.alive && hasLivingTeammate(lv)) {
       const sec = Math.max(1, Math.ceil(AUTO_RESPAWN_SEC - respawnTimer));
-      sig = `wait:${sec}:${pt}`;
+      sig = `wait:${sec}:${pt}:${rk.label}`;
       waitMode = true;
       html = pt
-        ? `ABATIDO · AGUARDE UM AMIGO APERTAR [G] PARA REVIVER (${sec}s)`
-        : `DOWN · WAIT FOR A TEAMMATE TO PRESS [G] TO REVIVE (${sec}s)`;
+        ? `ABATIDO · AGUARDE UM AMIGO APERTAR [${escHtml(rk.label)}] PARA REVIVER (${sec}s)`
+        : `DOWN · WAIT FOR A TEAMMATE TO PRESS [${escHtml(rk.label)}] TO REVIVE (${sec}s)`;
     } else if (lp.alive && !isLocalPaused()) {
       const near = getNearestDownedPeer(lv, REVIVE_RANGE);
       if (near) {
-        sig = `near:${near.id}:${near.name}:${pt}`;
+        sig = `near:${near.id}:${near.name}:${pt}:${rk.label}`;
         html = pt
-          ? `<kbd>G</kbd><span>APERTE <b>G</b> PARA REVIVER <strong>${escHtml(near.name)}</strong></span>`
-          : `<kbd>G</kbd><span>PRESS <b>G</b> TO REVIVE <strong>${escHtml(near.name)}</strong></span>`;
+          ? `<kbd>${escHtml(rk.label)}</kbd><span>APERTE <b>${escHtml(rk.label)}</b> PARA REVIVER <strong>${escHtml(near.name)}</strong></span>`
+          : `<kbd>${escHtml(rk.label)}</kbd><span>PRESS <b>${escHtml(rk.label)}</b> TO REVIVE <strong>${escHtml(near.name)}</strong></span>`;
       }
     }
 
@@ -2589,13 +2603,43 @@
         root.appendChild(el);
         plateEls.set(key, el);
       }
+      const sk = shop?.getSkinById?.(skinId);
+      const col = sk?.portraitGlow || '#86ffbe';
+      if (!isSelf) {
+        const W = window.innerWidth || 1280, H = window.innerHeight || 720;
+        const offScreen = !pos || pos.x < 12 || pos.y < 12 || pos.x > W - 12 || pos.y > H - 12;
+        if (offScreen) {
+          let ed = edgeEls.get(key);
+          if (!ed) {
+            ed = document.createElement('div');
+            ed.className = 'hc-edge-arrow';
+            root.appendChild(ed);
+            edgeEls.set(key, ed);
+          }
+          const cx = W / 2, cy = H / 2;
+          const dx = pos ? (pos.x - cx) : (x - lv.player.x);
+          const dy = pos ? (pos.y - cy) : (z - lv.player.z);
+          const ang = Math.atan2(dy, dx);
+          const padX = W / 2 - 42, padY = H / 2 - 42;
+          const sc = Math.min(padX / (Math.abs(Math.cos(ang)) || 1e-4), padY / (Math.abs(Math.sin(ang)) || 1e-4));
+          const ex = Math.max(42, Math.min(W - 42, cx + Math.cos(ang) * sc));
+          const ey = Math.max(42, Math.min(H - 42, cy + Math.sin(ang) * sc));
+          const distM = Math.round(Math.hypot(x - lv.player.x, z - lv.player.z));
+          ed.style.display = 'flex';
+          ed.style.left = `${Math.round(ex)}px`;
+          ed.style.top = `${Math.round(ey)}px`;
+          ed.style.borderColor = !alive ? '#ff4d66' : col;
+          ed.innerHTML = `<span style="display:inline-block;transform:rotate(${ang.toFixed(2)}rad);color:${!alive ? '#ff4d66' : col}">➤</span><span>${escHtml(name.slice(0, 8))} ${distM}m</span>`;
+        } else {
+          const ed = edgeEls.get(key);
+          if (ed) ed.style.display = 'none';
+        }
+      }
       if (!pos || pos.x < -80 || pos.y < -60 || pos.x > window.innerWidth + 80 || pos.y > window.innerHeight + 60) {
         el.style.display = 'none';
         return;
       }
       const pct = Math.max(0, Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100)));
-      const sk = shop?.getSkinById?.(skinId);
-      const col = sk?.portraitGlow || '#86ffbe';
       el.style.display = 'flex';
       el.style.transform = `translate(${Math.round(pos.x)}px, ${Math.round(pos.y)}px) translate(-50%, -100%)`;
       el.querySelector('.cp-dot').style.background = isPaused ? '#ffd24d' : col;
@@ -2607,18 +2651,20 @@
       const bar = el.querySelector('.cp-bar b');
       bar.style.width = `${pct}%`;
       bar.style.background = pct > 50 ? '#6effbe' : pct > 25 ? '#ffd24d' : '#ff4d66';
+      const rk = getReviveKey();
       const revEl = el.querySelector('.cp-rev');
       if (revEl) {
         if (!alive && !isSelf && reviveState) {
           revEl.className = 'cp-rev on' + (reviveState === 'far' ? ' far' : '');
           revEl.textContent = reviveState === 'near'
-            ? (isPt() ? '[G] APERTE G PARA REVIVER' : '[G] PRESS G TO REVIVE')
-            : (isPt() ? 'CHEGUE PERTO · APERTE [G]' : 'GET CLOSE · PRESS [G]');
+            ? (isPt() ? `[${rk.label}] APERTE ${rk.label} PARA REVIVER` : `[${rk.label}] PRESS ${rk.label} TO REVIVE`)
+            : (isPt() ? `CHEGUE PERTO · APERTE [${rk.label}]` : `GET CLOSE · PRESS [${rk.label}]`);
         } else {
           revEl.className = 'cp-rev';
           revEl.textContent = '';
         }
       }
+
     };
 
     const lp = lv.player;
@@ -2634,7 +2680,11 @@
     }
 
     for (const [key, el] of plateEls) {
-      if (!seen.has(key)) { el.remove(); plateEls.delete(key); }
+      if (!seen.has(key)) {
+        el.remove(); plateEls.delete(key);
+        const ed = edgeEls.get(key);
+        if (ed) { ed.remove(); edgeEls.delete(key); }
+      }
     }
   }
 
@@ -3035,7 +3085,8 @@
     if (!inCoopMatch) return;
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.code === 'KeyG' || e.key === 'g' || e.key === 'G') {
+    const revCode = getReviveKey().code;
+    if (e.code === revCode || (revCode === 'KeyG' && (e.key === 'g' || e.key === 'G'))) {
       if (!e.repeat) tryReviveNearest(lastLvRef);
       return;
     }
