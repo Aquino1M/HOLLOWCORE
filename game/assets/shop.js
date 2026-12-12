@@ -435,6 +435,22 @@
     return true;
   }
 
+  function resetToGuest() {
+    state = normalizeState(null);
+    runBankedCredits = 0;
+    runBankedFloor = 0;
+    lastRunResult = null;
+    try { localStorage.removeItem('hollowcore.coopName'); } catch {}
+    saveState(true);
+    applyPortraitSkin();
+    syncHudSkills();
+    refreshTitleMeta();
+    const shopEl = document.querySelector('#shop.on');
+    if (shopEl) renderShop(shopEl);
+    const invEl = document.querySelector('#inventory.on');
+    if (invEl) renderInventory(invEl);
+  }
+
   function isPt() {
     return (window.__HC_I18N?.lang || 'pt') !== 'en';
   }
@@ -1113,8 +1129,14 @@
     const sk = getActiveSkin();
     const vj = window.__HC_VJ;
     const vjPlayer = vj?.getPlayer?.() || vj?.player || null;
+    const localAcc = !vjPlayer?.handle ? (vj?.getLocalAccount?.() || null) : null;
     const vjPt = vj?.getPlaytime?.() || vj?.playtime || null;
-    let nick = vjPlayer?.handle ? `@${vjPlayer.handle}` : (window.__HC_COOP?.nickname || '');
+    const cStat = vj?.getCloudStatus?.() || '';
+    let nick = vjPlayer?.handle
+      ? `@${vjPlayer.handle}`
+      : localAcc?.name
+        ? `@${localAcc.name}`
+        : (window.__HC_COOP?.nickname || '');
     if (!nick) {
       try { nick = localStorage.getItem('hollowcore.coop.nick') || 'OPERATIVO'; } catch { nick = 'OPERATIVO'; }
     }
@@ -1146,13 +1168,29 @@
       `;
       prof.querySelector('#hc-prof-rev')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.openReview?.(); });
       prof.querySelector('#hc-prof-logout')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.logout?.(); });
+    } else if (localAcc?.handle) {
+      const syncTxt = cStat === 'saving'
+        ? (pt ? 'SALVANDO...' : 'SAVING...')
+        : cStat === 'offline'
+          ? 'OFFLINE'
+          : (pt ? 'NUVEM OK' : 'CLOUD OK');
+      prof.innerHTML = `
+        <span style="${pillStyle};border-color:rgba(134,255,190,0.62)"><span style="color:#86ffbe">● CONTA</span> <b style="color:#fff">${escTitle(nick)}</b></span>
+        <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'CRÉDITOS' : 'CREDITS'}</span> <b style="color:#ffe082">${state.credits} CR</b></span>
+        <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'RECORDE' : 'BEST'}</span> <b style="color:#e9f4ec">${best}</b></span>
+        <span style="${pillStyle};color:#86ffbe">${syncTxt}</span>
+        <button type="button" id="hc-prof-logout" style="${btnStyle};background:rgba(255,90,110,0.1);border-color:rgba(255,90,110,0.45);color:#ff9aa8">${pt ? 'SAIR' : 'LOGOUT'}</button>
+      `;
+      prof.querySelector('#hc-prof-logout')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.logout?.(); });
     } else {
       prof.innerHTML = `
         <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'JOGADOR' : 'PLAYER'}</span> <b style="color:#86ffbe">${escTitle(nick)}</b></span>
         <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'CRÉDITOS' : 'CREDITS'}</span> <b style="color:#ffe082">${state.credits} CR</b></span>
         <span style="${pillStyle}"><span style="color:#7da698">${pt ? 'RECORDE' : 'BEST'}</span> <b style="color:#e9f4ec">${best}</b></span>
-        ${vj?.getGameId?.() ? `<button type="button" id="hc-prof-login" style="${btnStyle};background:linear-gradient(90deg,rgba(167,139,250,0.22),rgba(190,242,100,0.18));border-color:rgba(190,242,100,0.55);color:#e9ffbe">${pt ? '◆ ENTRAR COM VIBEJAM' : '◆ SIGN IN VIBEJAM'}</button>` : ''}
+        <button type="button" id="hc-prof-auth" style="${btnStyle};background:rgba(134,255,190,0.16);border-color:rgba(134,255,190,0.62);color:#e8fff4">${pt ? '◆ ENTRAR / CRIAR CONTA' : '◆ SIGN IN / REGISTER'}</button>
+        ${vj?.getGameId?.() ? `<button type="button" id="hc-prof-login" style="${btnStyle};background:linear-gradient(90deg,rgba(167,139,250,0.22),rgba(190,242,100,0.18));border-color:rgba(190,242,100,0.55);color:#e9ffbe">${pt ? '◆ VIBEJAM' : '◆ VIBEJAM'}</button>` : ''}
       `;
+      prof.querySelector('#hc-prof-auth')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.openAuthModal?.('register'); });
       prof.querySelector('#hc-prof-login')?.addEventListener('click', (e) => { e.stopPropagation(); vj?.login?.(); });
     }
 
@@ -1567,7 +1605,7 @@
   }
 
   async function syncGuestRankingIfNeeded() {
-    const vjHandle = window.__HC_VJ?.getPlayer?.()?.handle || '';
+    const vjHandle = window.__HC_VJ?.getAccountHandle?.() || window.__HC_VJ?.getPlayer?.()?.handle || '';
     if (vjHandle) {
       window.__HC_VJ?.syncCloudSave?.();
       return;
@@ -1610,8 +1648,9 @@
     if (hd) hd.textContent = 'RANKINGS';
 
     const myVj = window.__HC_VJ?.getPlayer?.() || null;
-    const myHandle = myVj?.handle || '';
-    let myNick = myVj?.name || myVj?.handle || '';
+    const myLocalAcc = !myVj?.handle ? (window.__HC_VJ?.getLocalAccount?.() || null) : null;
+    const myHandle = myVj?.handle || myLocalAcc?.handle || '';
+    let myNick = myVj?.name || myVj?.handle || myLocalAcc?.name || '';
     if (!myNick) {
       try { myNick = localStorage.getItem('hollowcore.coop.nick') || 'OPERATIVO'; } catch { myNick = 'OPERATIVO'; }
     }
@@ -1663,11 +1702,12 @@
       const sd = s.save_data || {};
       const acc = accByHandle.get(s.vj_handle);
       const isGuestRow = s.vj_handle.startsWith('guest_');
-      const dispName = acc?.display_name || sd.coopName || (isGuestRow ? s.vj_handle.replace(/^guest_/, '') : s.vj_handle);
+      const isLocalAccRow = s.vj_handle.startsWith('hc_');
+      const dispName = acc?.display_name || sd.coopName || (isGuestRow ? s.vj_handle.replace(/^guest_/, '') : isLocalAccRow ? s.vj_handle.replace(/^hc_/, '') : s.vj_handle);
       rowsByKey.set(s.vj_handle, {
         key: s.vj_handle,
         name: dispName,
-        sub: isGuestRow ? 'OPERATIVO' : `@${s.vj_handle}${acc?.level ? ` · NV ${acc.level}` : ''}`,
+        sub: isGuestRow ? 'OPERATIVO' : isLocalAccRow ? 'CONTA HOLLOWCORE' : `@${s.vj_handle}${acc?.level ? ` · NV ${acc.level}` : ''}`,
         score: Math.max(0, Math.round(Number(s.best_score ?? sd.bestScore ?? 0))),
         floor: Math.max(0, Math.floor(Number(sd.bestFloor ?? 0))),
         skin: sd.activeSkin || 'rin_classic',
@@ -1678,10 +1718,11 @@
     // Include accounts without save row yet
     for (const [h, acc] of accByHandle) {
       if (rowsByKey.has(h)) continue;
+      const isLocalAccRow = h.startsWith('hc_');
       rowsByKey.set(h, {
         key: h,
-        name: acc.display_name || h,
-        sub: `@${h}${acc.level ? ` · NV ${acc.level}` : ''}`,
+        name: acc.display_name || (isLocalAccRow ? h.replace(/^hc_/, '') : h),
+        sub: isLocalAccRow ? 'CONTA HOLLOWCORE' : `@${h}${acc.level ? ` · NV ${acc.level}` : ''}`,
         score: 0,
         floor: 0,
         skin: 'rin_classic',
@@ -1695,7 +1736,7 @@
     rowsByKey.set(selfKey, {
       key: selfKey,
       name: prevSelf?.name || myNick,
-      sub: myHandle ? `@${myHandle}${myVj?.level ? ` · NV ${myVj.level}` : ''}` : 'OPERATIVO',
+      sub: myVj?.handle ? `@${myVj.handle}${myVj?.level ? ` · NV ${myVj.level}` : ''}` : myLocalAcc?.handle ? 'CONTA HOLLOWCORE' : 'OPERATIVO',
       score: Math.max(prevSelf?.score || 0, state.bestScore || 0),
       floor: Math.max(prevSelf?.floor || 0, state.bestFloor || 0),
       skin: state.activeSkin || prevSelf?.skin || 'rin_classic',
@@ -1707,7 +1748,7 @@
       if (!body) return;
       let filtered = rawRows;
       if (rkFilter === 'vibejam') {
-        filtered = rawRows.filter((r) => !String(r.key).startsWith('guest_'));
+        filtered = rawRows.filter((r) => !String(r.key).startsWith('guest_') && !String(r.key).startsWith('hc_'));
       }
       const sorted = [...filtered].sort((a, b) => {
         if (rkFilter === 'floor') return (b.floor - a.floor) || (b.score - a.score) || a.name.localeCompare(b.name);
@@ -1834,6 +1875,7 @@
     recordRun,
     exportSave,
     importSave,
+    resetToGuest,
     refreshTitleMeta,
     renderShop,
     renderInventory,

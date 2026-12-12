@@ -3,6 +3,7 @@
 
   const VJ_STORAGE_KEY = 'hollowcore.vjGameId';
   const VJ_OWNER_KEY = 'hollowcore.vjOwner';
+  const LOCAL_ACC_KEY = 'hollowcore.hcAccount';
   const DEFAULT_GAME_ID = 'vj_31c7fb264f5c';
 
   const SB_URL = 'https://dpykskkpgskccpydzotm.supabase.co';
@@ -11,6 +12,7 @@
   let gameId = loadGameId();
   let initialized = false;
   let player = null;
+  let localAccount = loadLocalAccount();
   let playtime = null;
   let currentScreen = 'boot';
   let lastLang = getLang();
@@ -19,6 +21,57 @@
   let cloudReadyForHandle = '';
   let welcomedHandle = '';
   try { welcomedHandle = sessionStorage.getItem('hc_vj_welcomed') || ''; } catch {}
+
+  function loadLocalAccount() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LOCAL_ACC_KEY) || 'null');
+      if (raw && typeof raw.handle === 'string' && raw.handle.startsWith('hc_') && raw.name && raw.hash) {
+        return raw;
+      }
+    } catch {}
+    return null;
+  }
+
+  function saveLocalAccount(acc) {
+    localAccount = acc || null;
+    try {
+      if (acc) localStorage.setItem(LOCAL_ACC_KEY, JSON.stringify(acc));
+      else localStorage.removeItem(LOCAL_ACC_KEY);
+    } catch {}
+  }
+
+  function getActiveHandle() {
+    return player?.handle || localAccount?.handle || '';
+  }
+
+  function escHtml(s) {
+    return String(s || '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function hashPass(salt, pass) {
+    const raw = `${salt}:${pass}`;
+    try {
+      if (crypto?.subtle?.digest) {
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+        return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      }
+    } catch {}
+    // Fallback hash only if SubtleCrypto is unavailable on non-HTTPS LAN origin
+    let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 0x01000193);
+      h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+    }
+    return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function randomSalt() {
+    const arr = new Uint8Array(8);
+    if (crypto?.getRandomValues) crypto.getRandomValues(arr);
+    else for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+    return Array.from(arr).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
 
   function playVjWelcomeVoice() {
     const lang = getLang();
@@ -134,6 +187,16 @@
 
   async function pushCloudSave(handle, saveData) {
     if (!handle || !saveData) return false;
+    const payloadSave = { ...saveData };
+    // Preserve _auth inside save_data on incremental saves for local HOLLOWCORE accounts
+    if (String(handle).startsWith('hc_') && localAccount?.handle === handle && !payloadSave._auth) {
+      payloadSave._auth = {
+        v: 1,
+        user: localAccount.name,
+        salt: localAccount.salt,
+        hash: localAccount.hash
+      };
+    }
     const res = await fetch(`${SB_URL}/rest/v1/hc_saves?on_conflict=vj_handle`, {
       method: 'POST',
       headers: {
@@ -144,9 +207,9 @@
       },
       body: JSON.stringify({
         vj_handle: handle,
-        save_data: saveData,
-        credits: Number(saveData.credits) || 500,
-        best_score: Number(saveData.bestScore) || 0,
+        save_data: payloadSave,
+        credits: Number(payloadSave.credits) || 500,
+        best_score: Number(payloadSave.bestScore) || 0,
         updated_at: new Date().toISOString()
       }),
       keepalive: true
@@ -156,11 +219,14 @@
 
   function hasGuestProgress(local) {
     if (!local) return false;
+    const hasUpgrade = Object.values(local.powerLevels || {}).some((lv) => Number(lv) > 1);
     return (
       (local.bestScore || 0) > 0 ||
+      (local.bestFloor || 0) > 0 ||
       (local.credits || 500) !== 500 ||
       (local.owned?.length || 0) > 3 ||
       (local.ownedSkins?.length || 0) > 1 ||
+      hasUpgrade ||
       (local.activeSkin && local.activeSkin !== 'rin_classic')
     );
   }
@@ -168,6 +234,10 @@
   function mergeSaves(cloud, local) {
     const owned = [...new Set([...(cloud.owned || []), ...(local.owned || [])])];
     const ownedSkins = [...new Set([...(cloud.ownedSkins || []), ...(local.ownedSkins || [])])];
+    const powerLevels = { ...(cloud.powerLevels || {}) };
+    for (const [k, v] of Object.entries(local.powerLevels || {})) {
+      powerLevels[k] = Math.max(Number(powerLevels[k]) || 1, Number(v) || 1);
+    }
     return {
       ...cloud,
       credits: Math.max(cloud.credits ?? 500, local.credits ?? 500),
@@ -175,6 +245,7 @@
       bestFloor: Math.max(cloud.bestFloor ?? 0, local.bestFloor ?? 0),
       owned,
       ownedSkins,
+      powerLevels,
       slots: Array.isArray(cloud.slots) && cloud.slots.length === 3 ? cloud.slots : local.slots,
       activeSkin: cloud.activeSkin && cloud.activeSkin !== 'rin_classic' ? cloud.activeSkin : local.activeSkin,
       coopName: cloud.coopName || local.coopName,
@@ -185,7 +256,7 @@
 
   async function syncOnLogin(handle, profileObj) {
     if (!handle) return;
-    pushAccountRecord(profileObj || player || { handle }, playtime?.seconds || 0);
+    pushAccountRecord(profileObj || player || localAccount || { handle }, playtime?.seconds || 0);
     const shop = window.__HC_SHOP;
     if (!shop?.exportSave || !shop?.importSave) return;
 
@@ -215,8 +286,9 @@
       try {
         localStorage.setItem(VJ_OWNER_KEY, handle);
         const curName = localStorage.getItem('hollowcore.coopName') || '';
-        if (!curName || /^OPERATIVO-\d+$/i.test(curName)) {
-          localStorage.setItem('hollowcore.coopName', String(handle).toUpperCase().slice(0, 16));
+        const dispHandle = String(profileObj?.name || handle.replace(/^hc_/, '')).toUpperCase().slice(0, 16);
+        if (!curName || /^OPERATIVO(-\d+)?$/i.test(curName)) {
+          localStorage.setItem('hollowcore.coopName', dispHandle);
         }
       } catch {}
 
@@ -231,7 +303,7 @@
   }
 
   function syncCloudSave() {
-    const handle = player?.handle;
+    const handle = getActiveHandle();
     if (!handle || cloudReadyForHandle !== handle) return;
     const shop = window.__HC_SHOP;
     if (!shop?.exportSave) return;
@@ -516,19 +588,251 @@
 
   loadNameManifest();
 
+  // =========================================================================
+  // LOCAL HOLLOWCORE ACCOUNT (REGISTER / LOGIN WITHOUT VIBEJAM + CACHE TRANSFER)
+  // shortcut: client-side salted SHA-256 check on hc_saves; upgrade to Supabase Auth / SECURITY DEFINER RPC when DB access is open
+  // =========================================================================
+  function cleanAccountUser(raw) {
+    return String(raw || '').trim().replace(/\s+/g, '');
+  }
+
+  async function fetchAccountMeta(handle) {
+    try {
+      const res = await fetch(`${SB_URL}/rest/v1/hc_accounts?vj_handle=eq.${encodeURIComponent(handle)}&select=vj_handle,display_name&limit=1`, {
+        headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
+        cache: 'no-store'
+      });
+      if (!res.ok) return null;
+      const rows = await res.json();
+      return Array.isArray(rows) && rows.length ? rows[0] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function registerLocalAccount(username, password) {
+    const pt = getLang() === 'pt';
+    const user = cleanAccountUser(username);
+    if (!/^[a-zA-Z0-9_.-]{3,18}$/.test(user)) {
+      return { ok: false, error: pt ? 'Usuário deve ter 3-18 caracteres (letras, números, _ . -).' : 'Username must be 3-18 chars (letters, numbers, _ . -).' };
+    }
+    if (String(password || '').length < 4) {
+      return { ok: false, error: pt ? 'Senha deve ter pelo menos 4 caracteres.' : 'Password must be at least 4 characters.' };
+    }
+    const hcHandle = 'hc_' + user.toLowerCase();
+    try {
+      const [existingSave, existingAcc] = await Promise.all([fetchCloudSave(hcHandle), fetchAccountMeta(hcHandle)]);
+      if (existingSave || existingAcc) {
+        return { ok: false, error: pt ? 'Esse usuário já existe. Use a aba Entrar.' : 'Username already taken. Please sign in.' };
+      }
+      const salt = randomSalt();
+      const hash = await hashPass(salt, String(password));
+      const shop = window.__HC_SHOP;
+      const localSave = shop?.exportSave ? shop.exportSave() : {};
+      const coopNick = user.toUpperCase().slice(0, 16);
+      const savePayload = {
+        ...localSave,
+        coopName: localSave.coopName && !/^OPERATIVO(-\d+)?$/i.test(localSave.coopName) ? localSave.coopName : coopNick,
+        _auth: { v: 1, user, salt, hash }
+      };
+
+      const accObj = { handle: hcHandle, name: user, salt, hash, title: 'CONTA HOLLOWCORE' };
+      saveLocalAccount(accObj);
+      try {
+        localStorage.setItem(VJ_OWNER_KEY, hcHandle);
+        const curName = localStorage.getItem('hollowcore.coopName') || '';
+        if (!curName || /^OPERATIVO(-\d+)?$/i.test(curName)) {
+          localStorage.setItem('hollowcore.coopName', coopNick);
+        }
+      } catch {}
+
+      await pushAccountRecord(accObj, 0);
+      const pushed = await pushCloudSave(hcHandle, savePayload);
+      if (!pushed) {
+        saveLocalAccount(null);
+        return { ok: false, error: pt ? 'Erro ao salvar na nuvem. Tente novamente.' : 'Cloud save failed. Try again.' };
+      }
+
+      cloudReadyForHandle = hcHandle;
+      cloudStatus = 'synced';
+      if (shop?.importSave) shop.importSave(savePayload);
+      renderWidget();
+      return { ok: true, handle: hcHandle, name: user, transferred: hasGuestProgress(localSave) };
+    } catch (e) {
+      return { ok: false, error: pt ? 'Falha de conexão com o servidor.' : 'Server connection error.' };
+    }
+  }
+
+  async function loginLocalAccount(username, password) {
+    const pt = getLang() === 'pt';
+    const user = cleanAccountUser(username);
+    if (!user || !password) {
+      return { ok: false, error: pt ? 'Preencha usuário e senha.' : 'Fill in username and password.' };
+    }
+    const hcHandle = 'hc_' + user.toLowerCase();
+    try {
+      const row = await fetchCloudSave(hcHandle);
+      const auth = row?.save_data?._auth;
+      if (!row || !auth || !auth.salt || !auth.hash) {
+        return { ok: false, error: pt ? 'Conta não encontrada.' : 'Account not found.' };
+      }
+      const check = await hashPass(auth.salt, String(password));
+      if (check !== auth.hash) {
+        return { ok: false, error: pt ? 'Senha incorreta.' : 'Incorrect password.' };
+      }
+      const accObj = { handle: hcHandle, name: auth.user || user, salt: auth.salt, hash: auth.hash, title: 'CONTA HOLLOWCORE' };
+      saveLocalAccount(accObj);
+      await syncOnLogin(hcHandle, accObj);
+      renderWidget();
+      return { ok: true, handle: hcHandle, name: accObj.name };
+    } catch {
+      return { ok: false, error: pt ? 'Falha ao conectar ao servidor.' : 'Failed to connect to server.' };
+    }
+  }
+
+  let authModalEl = null;
+  function closeAuthModal() {
+    if (authModalEl) authModalEl.classList.remove('on');
+  }
+
+  function openAuthModal(defaultTab = 'register') {
+    const pt = getLang() === 'pt';
+    if (!authModalEl) {
+      authModalEl = document.createElement('div');
+      authModalEl.id = 'hc-auth-modal';
+      authModalEl.innerHTML = `
+        <form class="hc-auth-card" novalidate>
+          <div class="hc-auth-hdr">
+            <span class="hc-auth-title"></span>
+            <button type="button" class="hc-auth-close" aria-label="Fechar">✕</button>
+          </div>
+          <div class="hc-auth-tabs">
+            <button type="button" class="hc-auth-tab" data-tab="register"></button>
+            <button type="button" class="hc-auth-tab" data-tab="login"></button>
+          </div>
+          <div class="hc-auth-fld">
+            <label for="hc-auth-user"></label>
+            <input type="text" id="hc-auth-user" class="hc-auth-in" maxlength="18" autocomplete="username">
+          </div>
+          <div class="hc-auth-fld">
+            <label for="hc-auth-pass"></label>
+            <input type="password" id="hc-auth-pass" class="hc-auth-in" maxlength="40" autocomplete="current-password">
+          </div>
+          <div class="hc-auth-fld hc-auth-cfwrap">
+            <label for="hc-auth-pass2"></label>
+            <input type="password" id="hc-auth-pass2" class="hc-auth-in" maxlength="40" autocomplete="new-password">
+          </div>
+          <div class="hc-auth-note"></div>
+          <div class="hc-auth-err"></div>
+          <button type="submit" class="hc-auth-submit"></button>
+        </form>`;
+      document.body.appendChild(authModalEl);
+      authModalEl.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.code === 'Escape') closeAuthModal();
+      });
+      authModalEl.addEventListener('click', (e) => {
+        if (e.target === authModalEl) closeAuthModal();
+      });
+      authModalEl.querySelector('.hc-auth-close').addEventListener('click', closeAuthModal);
+      authModalEl.querySelectorAll('.hc-auth-tab').forEach((b) => {
+        b.addEventListener('click', () => setTab(b.dataset.tab));
+      });
+      authModalEl.querySelector('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const mode = authModalEl.dataset.tab || 'register';
+        const errEl = authModalEl.querySelector('.hc-auth-err');
+        const subBtn = authModalEl.querySelector('.hc-auth-submit');
+        const u = authModalEl.querySelector('#hc-auth-user').value;
+        const p1 = authModalEl.querySelector('#hc-auth-pass').value;
+        const p2 = authModalEl.querySelector('#hc-auth-pass2').value;
+        const isPtNow = getLang() === 'pt';
+        errEl.textContent = '';
+        if (mode === 'register' && p1 !== p2) {
+          errEl.textContent = isPtNow ? 'As senhas não coincidem.' : 'Passwords do not match.';
+          return;
+        }
+        subBtn.disabled = true;
+        const res = mode === 'register' ? await registerLocalAccount(u, p1) : await loginLocalAccount(u, p1);
+        subBtn.disabled = false;
+        if (!res.ok) {
+          errEl.textContent = res.error || (isPtNow ? 'Erro.' : 'Error.');
+          return;
+        }
+        closeAuthModal();
+      });
+    }
+
+    const setTab = (tab) => {
+      const mode = tab === 'login' ? 'login' : 'register';
+      const isPtNow = getLang() === 'pt';
+      authModalEl.dataset.tab = mode;
+      authModalEl.querySelector('.hc-auth-title').textContent = isPtNow ? 'CONTA HOLLOWCORE · NUVEM' : 'HOLLOWCORE ACCOUNT · CLOUD';
+      const tabs = authModalEl.querySelectorAll('.hc-auth-tab');
+      tabs[0].textContent = isPtNow ? 'CRIAR CONTA' : 'CREATE ACCOUNT';
+      tabs[1].textContent = isPtNow ? 'ENTRAR' : 'SIGN IN';
+      tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === mode));
+
+      const labs = authModalEl.querySelectorAll('.hc-auth-fld label');
+      labs[0].textContent = isPtNow ? 'USUÁRIO (3-18 LETRAS/NÚMEROS)' : 'USERNAME (3-18 CHARS)';
+      labs[1].textContent = isPtNow ? 'SENHA (MÍN. 4 CARACTERES)' : 'PASSWORD (MIN 4 CHARS)';
+      labs[2].textContent = isPtNow ? 'CONFIRMAR SENHA' : 'CONFIRM PASSWORD';
+      authModalEl.querySelector('#hc-auth-user').placeholder = isPtNow ? 'Ex: aquino_br' : 'e.g. aquino_br';
+      authModalEl.querySelector('.hc-auth-cfwrap').style.display = mode === 'register' ? 'flex' : 'none';
+
+      const shop = window.__HC_SHOP;
+      const hasProg = shop?.exportSave ? hasGuestProgress(shop.exportSave()) : false;
+      const noteEl = authModalEl.querySelector('.hc-auth-note');
+      if (mode === 'register') {
+        noteEl.textContent = isPtNow
+          ? (hasProg ? 'Seu cache atual (créditos, skins, poderes e recorde) será transferido automaticamente para a nova conta.' : 'Seu progresso será salvo na nuvem automaticamente para jogar em qualquer navegador.')
+          : (hasProg ? 'Your current browser cache (credits, skins, powers and high score) will transfer to this new account.' : 'Your progress will sync to the cloud across browsers.');
+      } else {
+        noteEl.textContent = isPtNow
+          ? 'Entre com seu usuário e senha para carregar seu progresso salvo na nuvem.'
+          : 'Sign in with your username and password to load your cloud save.';
+      }
+      authModalEl.querySelector('.hc-auth-err').textContent = '';
+      authModalEl.querySelector('.hc-auth-submit').textContent = mode === 'register'
+        ? (isPtNow ? 'CRIAR CONTA E SALVAR CACHE' : 'CREATE ACCOUNT & SYNC CACHE')
+        : (isPtNow ? 'ENTRAR NA CONTA' : 'SIGN IN');
+    };
+
+    authModalEl.querySelector('#hc-auth-pass').value = '';
+    authModalEl.querySelector('#hc-auth-pass2').value = '';
+    setTab(defaultTab);
+    authModalEl.classList.add('on');
+    setTimeout(() => authModalEl.querySelector('#hc-auth-user')?.focus(), 40);
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
     initSdkIfReady();
+    if (!player?.handle && localAccount?.handle) {
+      syncOnLogin(localAccount.handle, localAccount);
+    }
     renderWidget();
   });
 
-  function logout() {
+  async function logout() {
+    const h = getActiveHandle();
+    const wasCloudAccount = !!h;
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimer = null;
+      const shop = window.__HC_SHOP;
+      if (h && shop?.exportSave) {
+        try { await pushCloudSave(h, shop.exportSave()); } catch {}
+      }
+    }
     window.VibeJam?.logout?.();
+    saveLocalAccount(null);
     player = null;
     playtime = null;
     cloudReadyForHandle = '';
     cloudStatus = '';
     welcomedHandle = '';
     try { sessionStorage.removeItem('hc_vj_welcomed'); localStorage.removeItem(VJ_OWNER_KEY); } catch {}
+    if (wasCloudAccount) window.__HC_SHOP?.resetToGuest?.();
     renderWidget();
   }
 
@@ -539,6 +843,9 @@
     get player() { return player; },
     get playtime() { return playtime; },
     getPlayer: () => player,
+    getLocalAccount: () => localAccount,
+    getAccountHandle: getActiveHandle,
+    getCloudStatus: () => cloudStatus,
     getPlaytime: () => playtime,
     getVoiceTag,
     getPlayerCallName,
@@ -547,6 +854,10 @@
     buildPersonalizedVoice,
     playWelcomeVoice: playVjWelcomeVoice,
     syncCloudSave,
+    registerLocalAccount,
+    loginLocalAccount,
+    openAuthModal,
+    closeAuthModal,
     _syncOnLogin: syncOnLogin,
     _mergeSaves: mergeSaves,
     _concatBuffers: concatBuffers,
