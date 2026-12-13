@@ -1088,8 +1088,8 @@
       refreshTitleMeta();
       return { added: 0, totalBanked: runBankedCredits, credits: state.credits };
     }
-    const targetBank = Math.round(sc / 10) + fl * 30;
-    const delta = Math.max(30, targetBank - runBankedCredits);
+    const targetBank = fl * 20 + Math.round(fl * (fl - 1) * 2) + Math.floor(sc / 600);
+    const delta = Math.max(10, targetBank - runBankedCredits);
     runBankedFloor = fl;
     runBankedCredits += delta;
     state.credits += delta;
@@ -1104,7 +1104,7 @@
     const isNewRecord = sc > state.bestScore;
     if (isNewRecord) state.bestScore = sc;
     if (fl > (state.bestFloor || 0)) state.bestFloor = fl;
-    const totalEarned = Math.max(50, Math.round(sc / 10)) + (won ? 500 : (floors || 1) * 30);
+    const totalEarned = Math.max(12, Math.floor(sc / 600)) + (won ? 100 : (floors || 1) * 16);
     const remaining = Math.max(0, totalEarned - runBankedCredits);
     state.credits += remaining;
     const earned = Math.max(totalEarned, runBankedCredits);
