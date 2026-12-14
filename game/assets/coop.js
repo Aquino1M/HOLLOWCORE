@@ -2570,7 +2570,7 @@
     const st = document.createElement('style');
     st.id = 'hc-squad-panel-css';
     st.textContent = `
-      #coop-squad-panel{position:fixed;left:18px;top:122px;z-index:14;display:flex;flex-direction:column;gap:6px;pointer-events:none;font-family:var(--mono,'Share Tech Mono',monospace)}
+      #coop-squad-panel{position:fixed;left:18px;top:146px;z-index:14;display:flex;flex-direction:column;gap:6px;pointer-events:none;font-family:var(--mono,'Share Tech Mono',monospace)}
       .hc-sq-hdr{font-size:10px;font-weight:700;letter-spacing:.16em;color:#86ffbe;opacity:.88;padding:2px 4px;text-transform:uppercase;text-shadow:0 1px 4px rgba(0,0,0,.85)}
       .hc-sq-card{display:flex;align-items:center;gap:9px;min-width:206px;max-width:250px;padding:6px 10px 6px 7px;background:rgba(3,12,11,0.86);border:1px solid rgba(134,255,190,0.34);border-left:3px solid #86ffbe;box-shadow:0 4px 14px rgba(0,0,0,0.48);backdrop-filter:blur(4px);transition:opacity .2s}
       .hc-sq-card.empty{min-width:196px;padding:8px 11px;color:#7fb49e;font-size:11px;letter-spacing:.1em;border-left-color:rgba(134,255,190,0.4)}

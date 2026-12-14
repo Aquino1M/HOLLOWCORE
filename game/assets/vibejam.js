@@ -19,8 +19,6 @@
   let cloudStatus = ''; // '', 'loading', 'saving', 'synced', 'offline'
   let syncTimer = null;
   let cloudReadyForHandle = '';
-  let welcomedHandle = '';
-  try { welcomedHandle = sessionStorage.getItem('hc_vj_welcomed') || ''; } catch {}
 
   function loadLocalAccount() {
     try {
@@ -73,41 +71,7 @@
     return Array.from(arr).map((b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  function playVjWelcomeVoice() {
-    const lang = getLang();
-    const url = `./assets/audio/${lang === 'en' ? 'voice' : 'voice_pt'}/vj_welcome.mp3`;
-    let vol = 1;
-    try {
-      const s = JSON.parse(localStorage.getItem('hollowcore.settings') || '{}');
-      if (typeof s.voice === 'number') vol = Math.max(0, Math.min(1, s.voice));
-    } catch {}
-    if (vol <= 0.01) return;
-    const speakFallback = () => {
-      try {
-        if (typeof speechSynthesis === 'undefined') return;
-        const u = new SpeechSynthesisUtterance(lang === 'en' ? 'Logged into VibeJam. Welcome!' : 'Logado no VibeJam. Bem-vindo!');
-        u.lang = lang === 'en' ? 'en-US' : 'pt-BR';
-        u.volume = vol;
-        speechSynthesis.speak(u);
-      } catch {}
-    };
-    try {
-      const a = new Audio(url);
-      a.volume = vol;
-      const p = a.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
-          const retry = () => {
-            window.removeEventListener('pointerdown', retry);
-            a.play().catch(speakFallback);
-          };
-          window.addEventListener('pointerdown', retry, { once: true });
-        });
-      }
-    } catch {
-      speakFallback();
-    }
-  }
+  function playVjWelcomeVoice() {}
 
   function getLang() {
     return (window.__HC_I18N?.lang || 'pt') === 'en' ? 'en' : 'pt';
@@ -341,17 +305,11 @@
         if (p && p.handle) {
           if (prevH !== p.handle) {
             syncOnLogin(p.handle, p);
-            if (welcomedHandle !== p.handle) {
-              welcomedHandle = p.handle;
-              try { sessionStorage.setItem('hc_vj_welcomed', p.handle); } catch {}
-              playVjWelcomeVoice();
-            }
           }
         } else {
           cloudReadyForHandle = '';
           cloudStatus = '';
-          welcomedHandle = '';
-          try { sessionStorage.removeItem('hc_vj_welcomed'); localStorage.removeItem(VJ_OWNER_KEY); } catch {}
+          try { localStorage.removeItem(VJ_OWNER_KEY); } catch {}
         }
         renderWidget();
       });
@@ -830,8 +788,7 @@
     playtime = null;
     cloudReadyForHandle = '';
     cloudStatus = '';
-    welcomedHandle = '';
-    try { sessionStorage.removeItem('hc_vj_welcomed'); localStorage.removeItem(VJ_OWNER_KEY); } catch {}
+    try { localStorage.removeItem(VJ_OWNER_KEY); } catch {}
     if (wasCloudAccount) window.__HC_SHOP?.resetToGuest?.();
     renderWidget();
   }
