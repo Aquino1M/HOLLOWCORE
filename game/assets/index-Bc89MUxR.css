@@ -318,4 +318,24 @@ body.upright .hud .where .floor{font-size:calc(var(--u) * 2.1)}
 body.upright .hud .where .zone .tag{font-size:calc(var(--u) * .82)}
 body.upright .hud .where .obj{font-size:calc(var(--u) * .84)}
 body.upright .hud .where .score{font-size:calc(var(--u) * 1.15)}
+.hud .arms{min-width:max(230px,calc(var(--u) * 18.5));padding:13px 20px 13px 22px}
+.arms .gun{gap:12px}
+.arms .gun .idx{font-size:max(13px,calc(var(--u) * 1.05))}
+.arms .gun .name{font-size:max(16px,calc(var(--u) * 1.25))}
+.arms .ammo{gap:10px;margin:4px 0 8px}
+.arms .ammo .mag{font-size:max(46px,calc(var(--u) * 3.85))}
+.arms .ammo .res{font-size:max(20px,calc(var(--u) * 1.65));color:#a9ebd2}
+.arms .reloading{font-size:max(12px,calc(var(--u) * .98))}
+.chips{gap:7px}
+.chip{font-size:max(13px,calc(var(--u) * 1.02));font-weight:700;padding:5px 11px}
+body.touch .hud .arms{min-width:0;padding:6px 12px}
+body.touch .arms .ammo .mag{font-size:calc(var(--u) * 2.3)}
+body.touch .arms .ammo .res{font-size:calc(var(--u) * 1.2)}
+body.touch .arms .gun .name{font-size:calc(var(--u) * .95)}
+body.touch .chip{font-size:calc(var(--u) * .82);padding:6px 9px}
+body.upright .hud .arms{min-width:0;padding:4px 10px}
+body.upright .arms .gun .name{font-size:calc(var(--u) * .82)}
+body.upright .arms .ammo .mag{font-size:calc(var(--u) * 2.1)}
+body.upright .arms .ammo .res{font-size:calc(var(--u) * 1.1)}
+body.upright .dock .chip{font-size:10px;padding:0}
 
