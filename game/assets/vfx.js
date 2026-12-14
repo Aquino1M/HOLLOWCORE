@@ -1,8 +1,8 @@
 (function () {
   'use strict';
 
-  const MAX_WALL_MARKS = 120;
-  const MAX_FLOOR_MARKS = 28;
+  const MAX_WALL_MARKS = 48;
+  const MAX_FLOOR_MARKS = 14;
 
   let T = null;       // { Group, Mesh, Plane, Box, Ico, Geo, Attr, Mat, Texture, Vec3, Quat }
   let vfxRoot = null; // Group added to q0.floorObjs (auto-cleared on floor change)
