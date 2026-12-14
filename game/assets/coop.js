@@ -725,11 +725,11 @@
       };
     } else {
       out.id = myUid;
-      if (out.type === 'claim_pickup') out.from = myUid;
+      if (out.type === 'claim_pickup' || out.type === 'swap_pickup') out.from = myUid;
     }
 
-    // Targeted message (e.g., hit_foe / claim_pickup to Host only)
-    const targetPeer = (msg.type === 'hit_foe' || msg.type === 'claim_pickup') ? currentRoom?.hostId : null;
+    // Targeted message (e.g., hit_foe / claim_pickup / swap_pickup to Host only)
+    const targetPeer = (msg.type === 'hit_foe' || msg.type === 'claim_pickup' || msg.type === 'swap_pickup') ? currentRoom?.hostId : null;
     if (targetPeer && targetPeer !== myUid) {
       const rtc = rtcPeers.get(targetPeer);
       const dc = isFast ? rtc?.fastDc : rtc?.relDc;
@@ -926,6 +926,8 @@
       case 'foe_bullets':
       case 'claim_pickup':
       case 'pickup_granted':
+      case 'swap_pickup':
+      case 'pickup_swapped':
       case 'prop_break':
       case 'peer_banner':
       case 'peer_fire':
@@ -1259,12 +1261,19 @@
     }
   }
 
-  function setEngineRefs({ Foe, guns, pickupLabels, boostDur, slowBullet }) {
+  let WeaponPkToGun = { wKestrel: 'kestrel', wBreaker: 'breaker', wLance: 'lance', wViper: 'viper', wMagnum: 'magnum', wPulsar: 'pulsar', wHavoc: 'havoc' };
+  let WeaponGunToPk = { kestrel: 'wKestrel', breaker: 'wBreaker', lance: 'wLance', viper: 'wViper', magnum: 'wMagnum', pulsar: 'wPulsar', havoc: 'wHavoc' };
+  let MaxMainGuns = 2;
+
+  function setEngineRefs({ Foe, guns, pickupLabels, boostDur, slowBullet, weaponPkToGun, weaponGunToPk, maxMainGuns }) {
     FoeCtor = Foe;
     GunsTable = guns;
     PickupLabels = pickupLabels;
     if (boostDur) BoostDur = boostDur;
     BulletSlowFn = slowBullet;
+    if (weaponPkToGun) WeaponPkToGun = weaponPkToGun;
+    if (weaponGunToPk) WeaponGunToPk = weaponGunToPk;
+    if (maxMainGuns) MaxMainGuns = maxMainGuns;
   }
 
   function getAllPlayers(lv) {
@@ -1344,7 +1353,7 @@
     }
   }
 
-  const WEAPON_KINDS = new Set(['wKestrel', 'wBreaker', 'wLance']);
+  const WEAPON_KINDS = new Set(['wKestrel', 'wBreaker', 'wLance', 'wViper', 'wMagnum', 'wPulsar', 'wHavoc']);
 
   function syncSquadWeaponPickups(lv) {
     if (!inCoopMatch || !isHost() || !lv?.pickups || !lv?.level) return;
@@ -1679,9 +1688,13 @@
       case 'ammoBullets': return h && e.ammo.bullets < h.kestrel.maxAmmo;
       case 'ammoShells': return h && e.ammo.shells < h.breaker.maxAmmo;
       case 'ammoCells': return h && e.ammo.cells < h.lance.maxAmmo;
-      case 'wKestrel': case 'wBreaker': case 'wLance': {
-        const gid = kind === 'wKestrel' ? 'kestrel' : kind === 'wBreaker' ? 'breaker' : 'lance';
-        return !inCoopMatch || !e.guns.has(gid);
+      case 'wKestrel': case 'wBreaker': case 'wLance':
+      case 'wViper': case 'wMagnum': case 'wPulsar': case 'wHavoc': {
+        const gid = WeaponPkToGun[kind];
+        if (!gid) return false;
+        if (e.guns.has(gid)) return !inCoopMatch;
+        const mainCount = Array.from(e.guns).filter((x) => x !== 'hornet').length;
+        return mainCount < MaxMainGuns;
       }
       default: return true;
     }
@@ -1702,7 +1715,7 @@
       case 'armorBig': if (e.armor < 100) { e.armor = Math.min(100, e.armor + 60); r = true; } snd = 'pick_armor'; break;
       case 'ammoBullets': r = h && addAmmo('bullets', 40, h.kestrel.maxAmmo); break;
       case 'ammoShells': r = h && addAmmo('shells', 8, h.breaker.maxAmmo); break;
-      case 'ammoCells': r = h && addAmmo('cells', 4, h.lance.maxAmmo); break;
+      case 'ammoCells': r = h && addAmmo('cells', 6, h.lance.maxAmmo); break;
       case 'pRapid': case 'pSpread': case 'pVolt': case 'pBlaze':
         lv.boost = pk.kind; lv.boostT = BoostDur; r = true; snd = 'pick_power';
         lv.events.push({ type: 'banner', title: txt, tone: 'ok', sub: `${BoostDur} S` });
@@ -1720,17 +1733,21 @@
         lv.events.push({ type: 'banner', title: imp.name, tone: 'ok', sub: imp.text.toUpperCase() });
         break;
       }
-      case 'wKestrel': case 'wBreaker': case 'wLance': {
-        const gid = pk.kind === 'wKestrel' ? 'kestrel' : pk.kind === 'wBreaker' ? 'breaker' : 'lance';
-        const g = h && h[gid];
+      case 'wKestrel': case 'wBreaker': case 'wLance':
+      case 'wViper': case 'wMagnum': case 'wPulsar': case 'wHavoc': {
+        const gid = WeaponPkToGun[pk.kind];
+        const g = h && gid && h[gid];
         if (!g) break;
         if (e.guns.has(gid)) {
           if (!inCoopMatch) r = addAmmo(g.ammo, g.mag * 2, g.maxAmmo);
         } else {
-          e.guns.add(gid); e.mag[gid] = e.magSize(gid);
-          e.ammo[g.ammo] = Math.min(g.maxAmmo, e.ammo[g.ammo] + g.mag * 2);
-          e.selectGun(gid); r = true;
-          lv.events.push({ type: 'banner', title: g.name, tone: 'ok', sub: 'WEAPON ACQUIRED' });
+          const mainCount = Array.from(e.guns).filter((x) => x !== 'hornet').length;
+          if (mainCount < MaxMainGuns) {
+            e.guns.add(gid); e.mag[gid] = e.magSize(gid);
+            e.ammo[g.ammo] = Math.min(g.maxAmmo, e.ammo[g.ammo] + g.mag * 2);
+            e.selectGun(gid); r = true;
+            lv.events.push({ type: 'banner', title: g.name, tone: 'ok', sub: 'WEAPON ACQUIRED' });
+          }
         }
         snd = 'pick_weapon';
         break;
@@ -1751,6 +1768,38 @@
     sendGameMsg({ type: 'pickup_granted', pid: pk._pid, by: myId, kind: pk.kind, floor: lv.depth || 1 });
   }
 
+  function notifyHostWeaponSwap(lv, oldPk, droppedPk) {
+    if (!isHost() || !oldPk || !droppedPk) return;
+    if (!oldPk._pid) oldPk._pid = nextPid++;
+    if (!droppedPk._pid) droppedPk._pid = nextPid++;
+    grantedPids.add(oldPk._pid);
+    sendGameMsg({
+      type: 'pickup_swapped',
+      oldPid: oldPk._pid,
+      newPid: droppedPk._pid,
+      pickKind: oldPk.kind,
+      dropKind: droppedPk.kind,
+      x: r2(droppedPk.x),
+      z: r2(droppedPk.z),
+      by: myId,
+      floor: lv.depth || 1
+    });
+  }
+
+  function requestWeaponSwap(lv, pk, dropKind) {
+    if (!isGuest() || !pk || !pk._pid || !dropKind) return false;
+    const now = performance.now();
+    if (pk._swapAt && now - pk._swapAt < 450) return false;
+    pk._swapAt = now;
+    sendGameMsg({
+      type: 'swap_pickup',
+      pid: pk._pid,
+      dropKind,
+      floor: lv?.depth || 1
+    });
+    return true;
+  }
+
   function guestCheckPickups(lv) {
     if (!isGuest() || !lv?.player?.alive) return;
     const e = lv.player, now = performance.now();
@@ -1769,6 +1818,7 @@
   }
 
   function sendWorldSnap(lv) {
+    if (!lv?.plan?.doors) return;
     const foesArr = [];
     for (const f of lv.foes) {
       if (!f._netId) f._netId = nextNetId++;
@@ -2307,8 +2357,42 @@
           pk.taken = true;
           grantedPids.add(pk._pid);
           if (pk.kind === 'keycard') { lv.keycard = true; lv.tryLift(); }
+          if (pk.kind === 'cache') { lv.spawnCacheWeapon?.(pk.x, pk.z); }
           if (SHARED_AMMO_KINDS.has(pk.kind)) applyPickupToLocal(lv, pk);
           sendGameMsg({ type: 'pickup_granted', pid: pk._pid, by: ev.from, kind: pk.kind, floor: lv.depth || 1 });
+        }
+      } else if (ev.type === 'swap_pickup' && isHost()) {
+        const pk = lv.pickups.find((x) => x._pid === ev.pid && !x.taken);
+        if (pk && !grantedPids.has(pk._pid) && WEAPON_KINDS.has(pk.kind) && WEAPON_KINDS.has(ev.dropKind)) {
+          pk.taken = true;
+          grantedPids.add(pk._pid);
+          const dropped = { _pid: nextPid++, kind: ev.dropKind, x: pk.x, z: pk.z, taken: false, t: 0, _dropAt: lv.time };
+          lv.pickups.push(dropped);
+          sendGameMsg({
+            type: 'pickup_swapped',
+            oldPid: pk._pid,
+            newPid: dropped._pid,
+            pickKind: pk.kind,
+            dropKind: ev.dropKind,
+            x: r2(pk.x),
+            z: r2(pk.z),
+            by: ev.from,
+            floor: lv.depth || 1
+          });
+        }
+      } else if (ev.type === 'pickup_swapped') {
+        if (ev.oldPid) {
+          grantedPids.add(ev.oldPid);
+          const oldPk = lv.pickups.find((x) => x._pid === ev.oldPid);
+          if (oldPk) oldPk.taken = true;
+        }
+        if (ev.newPid && WEAPON_KINDS.has(ev.dropKind) && !lv.pickups.some((x) => x._pid === ev.newPid)) {
+          lv.pickups.push({ _pid: ev.newPid, kind: ev.dropKind, x: ev.x, z: ev.z, taken: false, t: 0, _dropAt: lv.time });
+        }
+        if (isGuest() && ev.by === myId) {
+          const pickGun = WeaponPkToGun[ev.pickKind];
+          const dropGun = WeaponPkToGun[ev.dropKind];
+          if (pickGun && dropGun) lv.applyWeaponSwapLocal?.(pickGun, dropGun);
         }
       } else if (ev.type === 'pickup_granted') {
         if (ev.pid && grantedPids.has(ev.pid)) continue;
@@ -2338,7 +2422,12 @@
           lv.fx.spawn?.('fx_spark', ev.ex, ev.ey, ev.ez, { scale: 0.45, rate: 1.1 });
           window.__HC_VFX?.addWallMark(ev.ex, ev.ey, ev.ez, ev.nx || 0, ev.ny || 0, ev.nz || 1, ev.gun === 'lance' ? 'scorch' : 'bullet');
         }
-        lv.sfx?.(ev.gun || 'hornet', ev.fx, ev.fz, 0.72);
+        if (ev.gun === 'havoc') {
+          lv.fx.flash?.(ev.ex, Math.max(0.35, ev.ey), ev.ez, 1.6, 0.7, 0.25, 5.5, 0.18);
+          lv.fx.glitch?.(ev.ex, ev.ez, 2.2, [1.5, 0.6, 0.2], 0.25);
+          lv.sfx?.('explode_small', ev.ex, ev.ez, 0.75);
+        }
+        lv.sfx?.(GunsTable?.[ev.gun]?.sound || ev.gun || 'hornet', ev.fx, ev.fz, 0.72);
       } else if (ev.type === 'peer_hit_foe' && isHost()) {
         let target = ev.nid ? lv.foes.find((f) => f.alive && f._netId === ev.nid) : null;
         if (!target) {
@@ -2415,7 +2504,9 @@
         shop.syncRinGear(o, three, sk.id);
       }
 
-      for (const gId of gunsList) o.bone[gId]?.scale.setScalar(+(gId === p.gun));
+      const _bg = GunsTable?.[p.gun]?.base || p.gun || 'hornet';
+      const _bs = GunsTable?.[p.gun]?.boneScale || 1;
+      for (const gId of ['hornet', 'kestrel', 'breaker', 'lance']) o.bone[gId]?.scale.setScalar(gId === _bg ? _bs : 0);
 
       const b = o.bone;
       if (!p.alive) {
@@ -3087,7 +3178,10 @@
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const revCode = getReviveKey().code;
     if (e.code === revCode || (revCode === 'KeyG' && (e.key === 'g' || e.key === 'G'))) {
-      if (!e.repeat) tryReviveNearest(lastLvRef);
+      if (!e.repeat && tryReviveNearest(lastLvRef)) {
+        e._hcRevived = true;
+        e.stopImmediatePropagation();
+      }
       return;
     }
     if (e.code !== 'Tab') return;
@@ -3169,6 +3263,9 @@
     notifyFloor,
     notifyWon,
     notifyHostPickupTaken,
+    notifyHostWeaponSwap,
+    requestWeaponSwap,
+    hasNearbyDownedPeer: (lv = lastLvRef) => !!(inCoopMatch && lv?.player?.alive && getNearestDownedPeer(lv, REVIVE_RANGE)),
     sendFire,
     sendHitFoe,
     sendSkill,
