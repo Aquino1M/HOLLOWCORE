@@ -32,8 +32,8 @@ echo   Feche esta janela para encerrar o servidor.
 echo ==================================================
 echo.
 
-:: Abre o navegador apos 1 segundo em paralelo
-start "" cmd /c "timeout /t 1 /nobreak >nul & start \"\" \"%URL%\""
+:: Abre o navegador apos 1 segundo em paralelo (sem aspas escapadas para o cmd.exe)
+start "" /b cmd /c "timeout /t 1 /nobreak >nul & start %URL%"
 
 where node >nul 2>&1
 if %errorlevel%==0 (

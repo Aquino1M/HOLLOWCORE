@@ -1263,7 +1263,7 @@
 
   let WeaponPkToGun = { wKestrel: 'kestrel', wBreaker: 'breaker', wLance: 'lance', wViper: 'viper', wMagnum: 'magnum', wPulsar: 'pulsar', wHavoc: 'havoc' };
   let WeaponGunToPk = { kestrel: 'wKestrel', breaker: 'wBreaker', lance: 'wLance', viper: 'wViper', magnum: 'wMagnum', pulsar: 'wPulsar', havoc: 'wHavoc' };
-  let MaxMainGuns = 2;
+  let MaxMainGuns = 1;
 
   function setEngineRefs({ Foe, guns, pickupLabels, boostDur, slowBullet, weaponPkToGun, weaponGunToPk, maxMainGuns }) {
     FoeCtor = Foe;
