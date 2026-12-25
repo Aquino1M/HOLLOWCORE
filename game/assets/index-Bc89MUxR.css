@@ -345,3 +345,35 @@ body.touch .radio,body.upright .radio{padding:8px 14px;gap:10px}
 body.touch .radio .who,body.upright .radio .who{font-size:11px}
 body.touch .radio .line,body.upright .radio .line{font-size:13px}
 
+/* Mobile & Tablet Responsive UX (dual visible joysticks, no radio/.where overlap, 100dvh, crisp crosshair) */
+html,body{height:100dvh;min-height:100%}
+body.touch:not(.upright) .hud .where{top:auto;left:50%;bottom:calc(10px + var(--sb));transform:translateX(-50%);padding:6px 14px;gap:10px;max-width:52vw;opacity:.96}
+body.touch:not(.upright) .hud .where .floor{font-size:max(20px,calc(var(--u) * 1.65))}
+body.touch:not(.upright) .hud .where .zone .tag{font-size:max(10px,calc(var(--u) * .78))}
+body.touch:not(.upright) .hud .where .obj{display:none}
+body.touch:not(.upright) .hud .where .score{font-size:max(13px,calc(var(--u) * 1.05))}
+body.touch:not(.upright) .hud .radio{left:50%!important;right:auto!important;bottom:calc(74px + var(--sb))!important;max-width:min(540px,56vw)!important;transform:translate(-50%,6px)!important;margin:0!important;z-index:9}
+body.touch:not(.upright) .hud .radio.on{transform:translate(-50%,0)!important}
+body.touch:not(.upright) .hud .vitals{top:calc(10px + var(--st));bottom:auto;left:calc(10px + var(--sl))}
+body.touch:not(.upright) .hud .vitals .portrait{width:calc(var(--u) * 4.6);height:calc(var(--u) * 4.6)}
+body.touch:not(.upright) .hud .arms{top:calc(10px + var(--st));bottom:auto;right:calc(var(--u) * 11.4 + 22px + var(--sr));padding:6px 10px}
+body.touch:not(.upright) .hud .radar{top:calc(10px + var(--st));right:calc(10px + var(--sr));width:calc(var(--u) * 10.6);height:calc(var(--u) * 10.6)}
+body.touch:not(.upright) .tdash{right:calc(146px + var(--sr));bottom:calc(22px + var(--sb));width:62px;height:62px}
+body.touch:not(.upright) .tspell{width:50px;height:50px}
+body.touch:not(.upright) .tarc{right:calc(154px + var(--sr));bottom:calc(96px + var(--sb))}
+body.touch:not(.upright) .tflare{right:calc(100px + var(--sr));bottom:calc(132px + var(--sb))}
+body.touch:not(.upright) .tover{right:calc(36px + var(--sr));bottom:calc(142px + var(--sb))}
+body.touch:not(.upright) .deck{display:none!important;position:fixed!important;inset:0!important;height:auto!important;background:transparent!important;clip-path:none!important;pointer-events:none!important;z-index:3}
+body.touch.hc-playing:not(.upright) .deck{display:block!important}
+body.touch:not(.upright) .deck:before{display:none!important}
+body.touch:not(.upright) .well{width:108px;height:108px;bottom:calc(18px + var(--sb));opacity:.58}
+body.touch:not(.upright) .wmove{left:calc(22px + var(--sl))}
+body.touch:not(.upright) .waim{right:calc(22px + var(--sr));border-color:rgba(255,181,77,.65);background:radial-gradient(circle,rgba(255,181,77,.10),transparent 70%)}
+body.touch .hud.on .well{opacity:.58}
+body.touch #hc-touch-map-btn,body.touch #hc-touch-fs-btn{display:flex!important}
+body.touch .cross{z-index:7!important}
+body.touch .cross i{box-shadow:0 0 3px #000,0 0 6px var(--cross-col,var(--g))}
+@media (min-width:700px) and (orientation:portrait){
+  body.upright{--deck:300px;--ring:142px;--rx:116px;--ry:110px;--roll:78px;--spell:62px;--roll-x:210px;--roll-y:28px;--arc-x:184px;--arc-y:126px;--flare-x:108px;--flare-y:168px;--od-x:28px;--od-y:168px;--armsW:196px}
+}
+

@@ -240,21 +240,90 @@
     menu.appendChild(btn);
   }
 
+  // Mobile/Tablet: auto-enter fullscreen on first game launch gesture + 1-tap fullscreen button beside [M]
+  function requestFsSafe() {
+    try {
+      const el = document.documentElement;
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      if (el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } catch {}
+  }
+
+  function isMobileLike() {
+    return matchMedia('(pointer: coarse)').matches || document.body.classList.contains('touch') || Math.min(window.innerWidth, window.innerHeight) <= 900;
+  }
+
+  function wireMobileFullscreen() {
+    document.addEventListener('click', (e) => {
+      if (e.target?.closest?.('#title [data-act="start"], #coop-start-btn')) {
+        if (isMobileLike()) requestFsSafe();
+      }
+    }, true);
+
+    const ensureFsBtn = () => {
+      const hud = document.querySelector('.hud');
+      if (!hud || document.getElementById('hc-touch-fs-btn')) return;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'hc-touch-fs-btn';
+      b.textContent = '⛶';
+      b.title = isPt() ? 'Tela Cheia' : 'Fullscreen';
+      b.style.cssText = 'position:absolute;top:calc(10px + var(--st));left:calc(50% - 70px);width:36px;height:30px;z-index:8;display:none;align-items:center;justify-content:center;font-size:15px;color:#86ffbe;background:rgba(4,16,17,.88);border:1px solid rgba(134,255,190,.55);pointer-events:auto;cursor:pointer';
+      b.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation();
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {});
+        } else {
+          requestFsSafe();
+        }
+      });
+      hud.appendChild(b);
+      const st = document.getElementById('hc-polish-css');
+      if (st && !st.textContent.includes('#hc-touch-fs-btn')) {
+        st.textContent += '\nbody.touch .hud.on #hc-touch-fs-btn{display:flex}\n';
+      }
+    };
+    ensureFsBtn();
+    setInterval(ensureFsBtn, 1500);
+  }
+
+  // Localize MOVE/AIM virtual joystick labels to PT-BR
+  function syncStickLabels() {
+    const pt = isPt();
+    const mv = document.querySelector('.deck .wmove span');
+    const am = document.querySelector('.deck .waim span');
+    if (mv) mv.textContent = pt ? 'MOVER' : 'MOVE';
+    if (am) am.textContent = pt ? 'MIRAR' : 'AIM';
+  }
+
+  // Keep .deck visible only during active gameplay on touch devices (no inline display override!)
+  function syncDeckVis() {
+    const playing = document.body.classList.contains('touch') && !!document.querySelector('.hud.on');
+    document.body.classList.toggle('hc-playing', playing);
+    if (playing) syncStickLabels();
+  }
+
   function startObservers() {
     ensureEls();
+    wireMobileFullscreen();
+    syncDeckVis();
     const attach = () => {
       injectPauseFeedbackBtn();
+      syncDeckVis();
       const pause = document.getElementById('pause');
       const won = document.getElementById('won');
       const dead = document.getElementById('dead');
+      const hud = document.querySelector('.hud');
       if (pause && !pause._hcPolishObs) {
         pause._hcPolishObs = true;
         const mo = new MutationObserver(() => {
           injectPauseFeedbackBtn();
           injectRunSummary('won');
           injectRunSummary('dead');
+          syncDeckVis();
         });
-        for (const el of [pause, won, dead]) if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+        for (const el of [pause, won, dead, hud]) if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
       }
       if (pause && document.querySelector('#pause .menu [data-act="vj-fb"]')) return true;
       return false;
