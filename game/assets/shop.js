@@ -295,8 +295,8 @@
       art: './assets/skins/rin_santa_2026.jpg',
       namePt: 'RIN PAPAI NOEL',
       nameEn: 'SANTA RIN',
-      descPt: 'Skin Lendária limitada (até 30/12)! Gorro 3D, faixa do Brasil, aura dourada e pegadas de neve. Bônus: +12% Ataque, +6% Velocidade, +10% Créditos.',
-      descEn: 'Limited Legendary skin (until Dec 30)! 3D Santa hat, Brazil armband, golden aura & snow footsteps. Bonus: +12% ATK, +6% Speed, +10% Credits.',
+      descPt: 'Skin Lendária limitada (até 30/12)! Gorro 3D, faixa do Brasil e pegadas de neve. Bônus: +12% Ataque, +6% Velocidade, +10% Créditos.',
+      descEn: 'Limited Legendary skin (until Dec 30)! 3D Santa hat, Brazil armband & snow footsteps. Bonus: +12% ATK, +6% Speed, +10% Credits.',
       rarity: 'legendary',
       limited: true,
       tagPt: 'NATAL 2026',
@@ -311,7 +311,7 @@
       hair: [0.92, 0.94, 0.98],
       suit: [0.76, 0.08, 0.11],
       accent: [1.0, 0.88, 0.35],
-      rim: [1.28, 0.92, 0.24],
+      rim: [0.25, 0.2, 0.22],
       portraitGlow: '#ffd24d'
     }
   ];
@@ -655,22 +655,6 @@
       addBox(headG, 0.16, 0.08, 0.16, 0xb8101f, 0.04, 0.40, -0.04, -0.22, 0, 0.24);
       addBox(headG, 0.095, 0.07, 0.095, 0xa30e1b, 0.10, 0.45, -0.07, -0.28, 0, 0.45);
       addBox(headG, 0.082, 0.082, 0.082, 0xf5f5f5, 0.16, 0.44, -0.09, 0, 0, 0, [0.22, 0.22, 0.24]);
-      // Goku / Super Saiyan blazing 360° golden ki aura (lightweight: 6 wide tapered flame blades + shared mat cache)
-      const auraMats = [0xfff3a8, 0xffd24d].map((c, idx) => new Mat({
-        color: c,
-        transparent: true,
-        opacity: idx === 0 ? 0.56 : 0.42,
-        blending: 2,
-        depthWrite: false
-      }));
-      const bladeGeo = makeTaperedBlade(0.18, 0.018, 1.08, 0.028);
-      for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2;
-        const m = new Mesh(bladeGeo, auraMats[i & 1]);
-        m.position.set(Math.cos(ang) * 0.36, 0.24, Math.sin(ang) * 0.36);
-        m.rotation.set(Math.sin(ang) * 0.14, -ang + Math.PI / 2, Math.cos(ang) * -0.14);
-        chestG.add(m);
-      }
       // Fluffy white fur coat collar & gold waist buckle
       addBox(chestG, 0.27, 0.055, 0.21, 0xf0eee9, 0, 0.30, 0.0, 0, 0, 0, [0.1, 0.1, 0.12]);
       addBox(chestG, 0.24, 0.045, 0.18, 0x3b2612, 0, -0.02, 0.02);
@@ -686,9 +670,6 @@
       addBox(armLG, 0.022, 0.022, 0.024, 0x002776, 0.070, -0.06, 0, 0, 0, 0, [0.2, 0.4, 1.2]);
       addBox(armLG, 0.042, 0.042, 0.022, 0xffdf00, -0.068, -0.06, 0, 0, 0, Math.PI / 4, [1.6, 1.35, 0.18]);
       addBox(armLG, 0.022, 0.022, 0.024, 0x002776, -0.070, -0.06, 0, 0, 0, 0, [0.2, 0.4, 1.2]);
-      // Side gold shoulder aura pips
-      addBox(armRG, 0.14, 0.018, 0.14, 0xffd24d, 0, 0.03, 0, 0, 0, 0, [2.0, 1.5, 0.3], 0.72);
-      addBox(armLG, 0.14, 0.018, 0.14, 0xffd24d, 0, 0.03, 0, 0, 0, 0, [2.0, 1.5, 0.3], 0.72);
     }
 
     if (head && headG.children.length) { head.add(headG); o._hcGear.push(headG); }

@@ -21,7 +21,6 @@
   let lastShopThreshold = 0;
   let uiTimer = 0;
   let snowStepT = 0;
-  let snowAuraT = 0;
 
   function isPt() {
     return (window.__HC_LANG?.get?.() || window.__HC_I18N?.lang || 'pt') === 'pt';
@@ -93,12 +92,11 @@
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
 
-    // Santa Rin 2026: snow footsteps while walking + subtle golden legendary aura sparkles
+    // Santa Rin 2026: snow footsteps while walking
     const skId = window.__HC_SHOP?.state?.activeSkin || '';
     if (skId === 'rin_santa_2026' && lv.fx) {
       const spd = Math.hypot(p.vx || 0, p.vz || 0);
       snowStepT += 0.05;
-      snowAuraT += 0.05;
       if (spd > 0.55 && snowStepT >= 0.16) {
         snowStepT = 0;
         const side = (Math.floor(Date.now() / 160) & 1) ? 0.14 : -0.14;
@@ -106,23 +104,6 @@
         const perpZ = (p.vx || 0) / (spd || 1) * side;
         lv.fx.dust?.(p.x + perpX, p.z + perpZ, 2, 0.22, 0.45, 0, 0);
         lv.fx.sparks?.(p.x + perpX, 0.06, p.z + perpZ, 0, 0.35, 0, 2, 1.3, 0.65, [2.1, 2.25, 2.5]);
-      }
-      if (snowAuraT >= 0.22) {
-        snowAuraT = 0;
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.30 + Math.random() * 0.22;
-        lv.fx.sparks?.(
-          p.x + Math.cos(a) * r,
-          0.22 + Math.random() * 0.85,
-          p.z + Math.sin(a) * r,
-          Math.cos(a) * 0.2,
-          2.2 + Math.random() * 0.9,
-          Math.sin(a) * 0.2,
-          1,
-          2.4,
-          0.8,
-          [2.5, 2.0, 0.45]
-        );
       }
     }
 
