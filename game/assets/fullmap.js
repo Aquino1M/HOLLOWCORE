@@ -261,10 +261,37 @@
     setOpen(!open);
   }
 
+  function getMapKeyCode() {
+    return window.__HC_KEYS?.get?.()?.map || 'KeyM';
+  }
+
+  function ensureTouchMapBtn() {
+    if (document.getElementById('hc-touch-map-btn')) return;
+    const hud = document.querySelector('.hud');
+    if (!hud) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'hc-touch-map-btn';
+    b.textContent = 'M';
+    b.title = isPt() ? 'Mapa Tático' : 'Tactical Map';
+    b.style.cssText = 'position:absolute;top:calc(10px + var(--st));left:calc(50% + 34px);width:36px;height:30px;z-index:8;display:none;align-items:center;justify-content:center;font-family:var(--mono,monospace);font-size:13px;font-weight:700;color:#86ffbe;background:rgba(4,16,17,.88);border:1px solid rgba(134,255,190,.55);pointer-events:auto;cursor:pointer';
+    b.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      toggle();
+    });
+    hud.appendChild(b);
+    const st = document.getElementById('hc-fullmap-css');
+    if (st && !st.textContent.includes('#hc-touch-map-btn')) {
+      st.textContent += '\nbody.touch .hud.on #hc-touch-map-btn{display:flex}\n';
+    }
+  }
+
   window.addEventListener('keydown', (e) => {
-    const tag = e.target?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.code === 'KeyM' && !e.repeat) {
+    const t = e.target;
+    const tag = t?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t?.isContentEditable) return;
+    const mapCode = getMapKeyCode();
+    if ((e.code === mapCode || (mapCode === 'KeyM' && (e.key === 'm' || e.key === 'M'))) && !e.repeat) {
       if (document.querySelector('.hud.on')) {
         e.preventDefault();
         toggle();
@@ -298,5 +325,6 @@
     drawMap
   };
 
-  window.addEventListener('DOMContentLoaded', ensureStyles);
+  window.addEventListener('DOMContentLoaded', () => { ensureStyles(); setTimeout(ensureTouchMapBtn, 600); });
+  setInterval(ensureTouchMapBtn, 1500);
 })();

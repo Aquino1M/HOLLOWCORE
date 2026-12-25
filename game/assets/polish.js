@@ -1,0 +1,251 @@
+(function () {
+  'use strict';
+
+  // Lightweight gameplay polish overlays (#4 laser sight, #6 ground weapon label,
+  // #10 shop affordance hint, #15 end-screen run summary, #16 Pause VibeJam button, #18 objective edge arrow).
+  const WPN_META = {
+    wKestrel: { name: 'KESTREL', col: '#ffca7a' },
+    wBreaker: { name: 'BREAKER', col: '#ff9d5c' },
+    wLance: { name: 'LANCE', col: '#78fff8' },
+    wViper: { name: 'VIPER', col: '#5eff8e' },
+    wMagnum: { name: 'MAGNUM', col: '#ffd24d' },
+    wPulsar: { name: 'PULSAR', col: '#7fb2ff' },
+    wHavoc: { name: 'HAVOC', col: '#ff6442' }
+  };
+
+  let laserEl = null;
+  let objArrowEl = null;
+  let wpnNearEl = null;
+  let shopHintEl = null;
+  let shopHintShownAt = 0;
+  let lastShopThreshold = 0;
+  let uiTimer = 0;
+
+  function isPt() {
+    return (window.__HC_LANG?.get?.() || window.__HC_I18N?.lang || 'pt') === 'pt';
+  }
+
+  function ensureStyles() {
+    if (document.getElementById('hc-polish-css')) return;
+    const st = document.createElement('style');
+    st.id = 'hc-polish-css';
+    st.textContent = `
+      #hc-laser{position:fixed;left:0;top:0;height:1.5px;transform-origin:0 50%;pointer-events:none;z-index:4;display:none;background:linear-gradient(90deg,rgba(134,255,190,.06),rgba(134,255,190,.42));box-shadow:0 0 6px rgba(134,255,190,.28)}
+      #hc-laser.lock{height:2px;background:linear-gradient(90deg,rgba(255,190,77,.1),rgba(255,190,77,.78));box-shadow:0 0 8px rgba(255,190,77,.48)}
+      #hc-obj-arrow{position:fixed;z-index:6;pointer-events:none;display:none;transform:translate(-50%,-50%);font-family:var(--mono,'Share Tech Mono',monospace);font-size:11px;font-weight:700;letter-spacing:.08em;padding:3px 8px;border-radius:999px;background:rgba(4,14,15,.88);border:1.5px solid #86ffbe;color:#e8fff4;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.55)}
+      #hc-wpn-near{position:fixed;z-index:6;pointer-events:none;display:none;transform:translate(-50%,-100%);font-family:var(--mono,'Share Tech Mono',monospace);font-size:11px;font-weight:700;letter-spacing:.1em;padding:3px 9px;border-radius:3px;background:rgba(4,14,15,.92);border:1.5px solid #53eeff;color:#ffffff;white-space:nowrap;box-shadow:0 3px 12px rgba(0,0,0,.6)}
+      #hc-shop-hint{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:16;pointer-events:none;display:none;padding:6px 14px;border-radius:999px;font-family:var(--mono,'Share Tech Mono',monospace);font-size:11px;font-weight:700;letter-spacing:.14em;background:rgba(16,28,12,.92);border:1px solid #ffd24d;color:#ffe699;box-shadow:0 4px 16px rgba(0,0,0,.5)}
+      .hc-run-sum{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 18px;margin-top:12px;padding:10px 16px;background:rgba(6,20,21,.82);border:1px solid rgba(134,255,190,.35);font-family:var(--mono,'Share Tech Mono',monospace);font-size:12px;color:#d6f5e6}
+      .hc-run-sum b{color:#86ffbe}
+    `;
+    document.head.appendChild(st);
+  }
+
+  function ensureEls() {
+    ensureStyles();
+    if (!laserEl) {
+      laserEl = document.createElement('div');
+      laserEl.id = 'hc-laser';
+      document.body.appendChild(laserEl);
+    }
+    if (!objArrowEl) {
+      objArrowEl = document.createElement('div');
+      objArrowEl.id = 'hc-obj-arrow';
+      document.body.appendChild(objArrowEl);
+    }
+    if (!wpnNearEl) {
+      wpnNearEl = document.createElement('div');
+      wpnNearEl.id = 'hc-wpn-near';
+      document.body.appendChild(wpnNearEl);
+    }
+    if (!shopHintEl) {
+      shopHintEl = document.createElement('div');
+      shopHintEl.id = 'hc-shop-hint';
+      document.body.appendChild(shopHintEl);
+    }
+  }
+
+  function updateHudPolish() {
+    if (document.hidden) return;
+    ensureEls();
+    const hudOn = !!document.querySelector('.hud.on');
+    const lv = window.__HC_GAME?.() || null;
+
+    if (!hudOn || !lv?.player?.alive || lv.mode !== 'play' || !lv.td) {
+      laserEl.style.display = 'none';
+      objArrowEl.style.display = 'none';
+      wpnNearEl.style.display = 'none';
+      if (shopHintEl.style.display !== 'none' && Date.now() > shopHintShownAt + 4200) {
+        shopHintEl.style.display = 'none';
+      }
+      return;
+    }
+
+    const p = lv.player;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+
+    // #4: Thin laser sight from player torso to aim target
+    const pScr = lv.td.screenOf?.(p.x, 1.15, p.z);
+    const aScr = lv.td.screenOf?.(lv.td.aimX, 1.15, lv.td.aimZ);
+    if (pScr && aScr) {
+      const dx = aScr.x - pScr.x;
+      const dy = aScr.y - pScr.y;
+      const len = Math.min(Math.hypot(dx, dy), 420);
+      if (len > 22) {
+        const ang = Math.atan2(dy, dx);
+        laserEl.style.display = 'block';
+        laserEl.style.left = `${pScr.x.toFixed(1)}px`;
+        laserEl.style.top = `${pScr.y.toFixed(1)}px`;
+        laserEl.style.width = `${len.toFixed(1)}px`;
+        laserEl.style.transform = `rotate(${ang.toFixed(4)}rad)`;
+        laserEl.classList.toggle('lock', !!lv.target?.alive);
+      } else {
+        laserEl.style.display = 'none';
+      }
+    }
+
+    // #6: Floating ground weapon name label near player
+    let nearPk = null, bestD = 3.2;
+    for (const pk of (lv.pickups || [])) {
+      if (pk.taken || !WPN_META[pk.kind]) continue;
+      const d = Math.hypot(pk.x - p.x, pk.z - p.z);
+      if (d < bestD) { bestD = d; nearPk = pk; }
+    }
+    if (nearPk) {
+      const wScr = lv.td.screenOf?.(nearPk.x, 1.25, nearPk.z);
+      if (wScr && wScr.x > 0 && wScr.x < vw && wScr.y > 0 && wScr.y < vh) {
+        const m = WPN_META[nearPk.kind];
+        wpnNearEl.textContent = m.name;
+        wpnNearEl.style.borderColor = m.col;
+        wpnNearEl.style.color = m.col;
+        wpnNearEl.style.left = `${wScr.x.toFixed(1)}px`;
+        wpnNearEl.style.top = `${(wScr.y - 16).toFixed(1)}px`;
+        wpnNearEl.style.display = 'block';
+      } else {
+        wpnNearEl.style.display = 'none';
+      }
+    } else {
+      wpnNearEl.style.display = 'none';
+    }
+
+    // #18: Off-screen objective edge arrow (Exit Lift / Generator / Keycard)
+    const markers = typeof lv.markers === 'function' ? lv.markers() : [];
+    let bestMk = null, bestMd = 1e9;
+    for (const mk of markers) {
+      const d = Math.hypot(mk.x - p.x, mk.z - p.z);
+      if (d < bestMd) { bestMd = d; bestMk = mk; }
+    }
+    if (bestMk && bestMd > 7) {
+      const mScr = lv.td.screenOf?.(bestMk.x, 1.0, bestMk.z);
+      const off = !mScr || mScr.x < 40 || mScr.x > vw - 40 || mScr.y < 40 || mScr.y > vh - 40;
+      if (off) {
+        const cx = vw / 2, cy = vh / 2;
+        const tx = mScr ? mScr.x : cx + (bestMk.x - p.x) * 40;
+        const ty = mScr ? mScr.y : cy + (bestMk.z - p.z) * 40;
+        const ang = Math.atan2(ty - cy, tx - cx);
+        const rx = Math.max(80, vw / 2 - 48);
+        const ry = Math.max(80, vh / 2 - 58);
+        const ax = cx + Math.cos(ang) * Math.min(rx, Math.abs(ry / Math.max(0.01, Math.tan(ang))));
+        const ay = cy + Math.sin(ang) * Math.min(ry, Math.abs(rx * Math.tan(ang)));
+        const ex = Math.max(46, Math.min(vw - 46, ax));
+        const ey = Math.max(66, Math.min(vh - 66, ay));
+        objArrowEl.style.left = `${ex.toFixed(0)}px`;
+        objArrowEl.style.top = `${ey.toFixed(0)}px`;
+        objArrowEl.style.borderColor = bestMk.col || '#86ffbe';
+        objArrowEl.style.color = bestMk.col || '#86ffbe';
+        objArrowEl.textContent = `➤ ${Math.round(bestMd)}m`;
+        objArrowEl.style.display = 'block';
+      } else {
+        objArrowEl.style.display = 'none';
+      }
+    } else {
+      objArrowEl.style.display = 'none';
+    }
+
+    // #10: Subtle Shop affordance toast when credits hit 150 / 300 / 600
+    const cr = window.__HC_SHOP?.state?.credits || 0;
+    const th = cr >= 600 ? 600 : cr >= 300 ? 300 : cr >= 150 ? 150 : 0;
+    if (th > lastShopThreshold) {
+      lastShopThreshold = th;
+      shopHintShownAt = Date.now();
+      shopHintEl.textContent = isPt()
+        ? `★ ${cr} CR · NOVO PODER / SKIN DISPONÍVEL NA LOJA`
+        : `★ ${cr} CR · NEW POWER / SKIN AVAILABLE IN SHOP`;
+      shopHintEl.style.display = 'block';
+    } else if (shopHintEl.style.display === 'block' && Date.now() > shopHintShownAt + 4200) {
+      shopHintEl.style.display = 'none';
+    }
+  }
+
+  // #15: Run Summary on #won / #dead screens
+  function injectRunSummary(scrId) {
+    const scr = document.getElementById(scrId);
+    if (!scr || !scr.classList.contains('on')) return;
+    const rs = window.__HC_RUN_STATS;
+    if (!rs) return;
+    let box = scr.querySelector('.hc-run-sum');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'hc-run-sum';
+      const menu = scr.querySelector('.menu');
+      if (menu) scr.insertBefore(box, menu);
+      else scr.appendChild(box);
+    }
+    const pt = isPt();
+    const gunsList = Array.from(rs.guns || []).map((g) => g.toUpperCase()).join(' · ') || 'HORNET';
+    box.innerHTML = `
+      <span>${pt ? 'DANO TOTAL' : 'TOTAL DMG'}: <b>${Math.round(rs.dmg || 0)}</b></span>
+      <span>${pt ? 'MAIOR COMBO' : 'MAX COMBO'}: <b>×${Math.max(1, rs.maxChain || 0)}</b></span>
+      <span>${pt ? 'ARMAS' : 'WEAPONS'}: <b>${gunsList}</b></span>
+    `;
+  }
+
+  // #16: Discrete VibeJam Feedback button inside Pause menu
+  function injectPauseFeedbackBtn() {
+    const menu = document.querySelector('#pause .menu');
+    if (!menu || menu.querySelector('[data-act="vj-fb"]')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.dataset.act = 'vj-fb';
+    btn.innerHTML = `<span>${isPt() ? '★ FEEDBACK / VIBEJAM' : '★ FEEDBACK / VIBEJAM'}</span><i></i>`;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.__HC_VJ?.openReview?.();
+    });
+    menu.appendChild(btn);
+  }
+
+  function startObservers() {
+    ensureEls();
+    const attach = () => {
+      injectPauseFeedbackBtn();
+      const pause = document.getElementById('pause');
+      const won = document.getElementById('won');
+      const dead = document.getElementById('dead');
+      if (pause && !pause._hcPolishObs) {
+        pause._hcPolishObs = true;
+        const mo = new MutationObserver(() => {
+          injectPauseFeedbackBtn();
+          injectRunSummary('won');
+          injectRunSummary('dead');
+        });
+        for (const el of [pause, won, dead]) if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+      }
+      if (pause && document.querySelector('#pause .menu [data-act="vj-fb"]')) return true;
+      return false;
+    };
+    if (!attach()) {
+      const retry = setInterval(() => {
+        if (attach()) clearInterval(retry);
+      }, 300);
+    }
+    if (!uiTimer) uiTimer = setInterval(updateHudPolish, 50); // 20 Hz crisp & ultra-light
+  }
+
+  window.__HC_POLISH = { update: updateHudPolish };
+
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', startObservers);
+  else startObservers();
+})();

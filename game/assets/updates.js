@@ -9,6 +9,13 @@
       latest: true,
       items: [
         {
+          type: 'improved',
+          titlePt: 'Pacote completo de polimento (20 melhorias).',
+          descPt: 'Laser de mira com trava âmbar, seta de objetivo fora da tela, etiqueta flutuante nas armas do chão, arma nova logo no B1, knockback na Magnum/Breaker/Havoc, onda vermelha explosiva, música dinâmica por bioma, botão [M] no mobile, remapeamento do Mapa em Controles, desafio +45 CR no B2/B4/B6, resumo de dano/combo no fim da partida, ícone de dificuldade no painel do andar, aviso de loja, botão VibeJam no Pause e preload de áudio.',
+          titleEn: 'Full 20-item polish & bugfix update.',
+          descEn: 'Aim laser with amber lock, off-screen objective arrow, ground weapon labels, B1 starter weapon variety, Magnum/Breaker/Havoc knockback, Havoc shockwave ring, biome-dynamic music, mobile [M] button, remappable Map key, B2/B4/B6 +45 CR vault bonus, run summary stats, floor difficulty icon, shop hint, Pause VibeJam button, and core SFX preload.'
+        },
+        {
           type: 'new',
           titlePt: 'Tema Natalino 2026 no menu.',
           descPt: 'Nova arte principal natalina feita no Nano Banana com a Rin de Papai Noel, neve caindo, luzes piscando e cartaz VibeJam com guirlanda até 30/12.',
