@@ -77,6 +77,7 @@
     if (document.hidden) return;
     if (!cachedHudEl) cachedHudEl = document.querySelector('.hud');
     const hudOn = !!cachedHudEl?.classList.contains('on');
+    syncDeckVis(hudOn);
     if (!hudOn) {
       if (laserEl && laserEl.style.display !== 'none') laserEl.style.display = 'none';
       if (objArrowEl && objArrowEl.style.display !== 'none') objArrowEl.style.display = 'none';
@@ -312,22 +313,31 @@
     if (!document.getElementById('hc-touch-fs-btn')) fsBtnTimer = setInterval(ensureFsBtn, 1500);
   }
 
-  // Localize MOVE/AIM virtual joystick labels to PT-BR
+  // Localize MOVE/AIM/FIRE touch labels to PT-BR
+  let cachedFireLbl = null;
   function syncStickLabels() {
     const pt = isPt();
     if (!cachedMoveLbl) cachedMoveLbl = document.querySelector('.deck .wmove span');
     if (!cachedAimLbl) cachedAimLbl = document.querySelector('.deck .waim span');
+    if (!cachedFireLbl) cachedFireLbl = document.querySelector('.touch-layer .tfire span');
     const mvTxt = pt ? 'MOVER' : 'MOVE';
     const amTxt = pt ? 'MIRAR' : 'AIM';
+    const frTxt = pt ? 'ATIRAR' : 'FIRE';
     if (cachedMoveLbl && cachedMoveLbl.textContent !== mvTxt) cachedMoveLbl.textContent = mvTxt;
     if (cachedAimLbl && cachedAimLbl.textContent !== amTxt) cachedAimLbl.textContent = amTxt;
+    if (cachedFireLbl && cachedFireLbl.textContent !== frTxt) cachedFireLbl.textContent = frTxt;
   }
 
-  // Keep .deck visible only during active gameplay on touch devices (no inline display override!)
-  function syncDeckVis() {
+  // Keep .deck & .tfire visible only during active gameplay on touch devices
+  let lastPlaying = null;
+  function syncDeckVis(hudOnOpt) {
     if (!cachedHudEl) cachedHudEl = document.querySelector('.hud');
-    const playing = document.body.classList.contains('touch') && !!cachedHudEl?.classList.contains('on');
-    document.body.classList.toggle('hc-playing', playing);
+    const hudOn = hudOnOpt !== undefined ? hudOnOpt : !!cachedHudEl?.classList.contains('on');
+    const playing = document.body.classList.contains('touch') && hudOn;
+    if (playing !== lastPlaying) {
+      lastPlaying = playing;
+      document.body.classList.toggle('hc-playing', playing);
+    }
     if (playing) syncStickLabels();
   }
 
