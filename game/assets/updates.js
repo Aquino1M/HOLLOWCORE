@@ -10,6 +10,20 @@
       items: [
         {
           type: 'new',
+          titlePt: 'Tema Natalino 2026 no menu.',
+          descPt: 'Nova arte principal natalina feita no Nano Banana com a Rin de Papai Noel, neve caindo, luzes piscando e cartaz VibeJam com guirlanda até 30/12.',
+          titleEn: 'Christmas 2026 menu theme.',
+          descEn: 'New Nano Banana Christmas key-art featuring Santa Rin, falling snow, twinkling fairy lights, and a garland-framed VibeJam poster until Dec 30.'
+        },
+        {
+          type: 'new',
+          titlePt: 'Skin Lendária Limitada: Rin Papai Noel (Natal 2026).',
+          descPt: 'Disponível na Loja por tempo limitado até 30/12 com gorro 3D do Papai Noel, casaco vermelho com pele branca, cinto dourado e rastro de neve no dash. Quem comprar mantém para sempre no Inventário com as tags Lendária, Limitada e Natal 2026.',
+          titleEn: 'Limited Legendary Skin: Santa Rin (Xmas 2026).',
+          descEn: 'Available in the Shop until Dec 30 with a 3D Santa hat, red fur-trimmed coat, gold belt, and snowy dash trail. Buyers keep it forever in Inventory tagged Legendary, Limited, and Xmas 2026.'
+        },
+        {
+          type: 'new',
           titlePt: 'Mapa tático completo [M].',
           descPt: 'Aperte M ou clique no minimapa para abrir o mapa inteiro do andar: áreas exploradas, paredes, portas, elevador, geradores, armas no chão, inimigos, chefe e aliados do Co-op.',
           titleEn: 'Expandable tactical map [M].',

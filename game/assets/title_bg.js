@@ -3,6 +3,7 @@
 
   // Ultra-lightweight menu/loading atmosphere (NO second WebGL context, NO document.body subtree observer).
   // Shuts down completely (0 RAF, 0 listeners, 1x1 canvas) the instant gameplay starts for 100% in-game FPS.
+  const XMAS_MODE = Date.now() <= Date.parse('2026-12-30T23:59:59-03:00');
   let fxCanvas = null;
   let fxCtx = null;
   let rafId = 0;
@@ -17,19 +18,46 @@
   const drops = [];
   const embers = [];
   const mists = [];
+  const xmasLights = [];
 
   function initParticles(w, h) {
     drops.length = 0;
     embers.length = 0;
     mists.length = 0;
-    for (let i = 0; i < 22; i++) {
-      drops.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        len: 12 + Math.random() * 18,
-        spd: 420 + Math.random() * 280,
-        a: 0.07 + Math.random() * 0.12
-      });
+    xmasLights.length = 0;
+    if (XMAS_MODE) {
+      // Gentle swaying snowflakes
+      for (let i = 0; i < 42; i++) {
+        drops.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          r: 1.1 + Math.random() * 2.2,
+          spd: 22 + Math.random() * 38,
+          ph: Math.random() * Math.PI * 2,
+          a: 0.35 + Math.random() * 0.55
+        });
+      }
+      // Subtle twinkling Christmas string lights along top edge
+      const cols = ['#ff4d5e', '#3df28a', '#ffd24d', '#ff7b4a', '#7fe6ff'];
+      const count = 14;
+      for (let i = 0; i < count; i++) {
+        xmasLights.push({
+          x: (i + 0.5) * (w / count),
+          y: 6 + Math.sin(i * 0.9) * 5,
+          col: cols[i % cols.length],
+          ph: i * 0.7
+        });
+      }
+    } else {
+      for (let i = 0; i < 22; i++) {
+        drops.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          len: 12 + Math.random() * 18,
+          spd: 420 + Math.random() * 280,
+          a: 0.07 + Math.random() * 0.12
+        });
+      }
     }
     for (let i = 0; i < 10; i++) {
       embers.push({
@@ -39,7 +67,7 @@
         vx: -8 + Math.random() * 16,
         vy: -(16 + Math.random() * 26),
         ph: Math.random() * Math.PI * 2,
-        warm: Math.random() < 0.28
+        warm: XMAS_MODE ? Math.random() < 0.65 : Math.random() < 0.28
       });
     }
     for (let i = 0; i < 2; i++) {
@@ -103,7 +131,6 @@
     setPointerActive(false);
     if (fxCanvas) {
       fxCanvas.style.display = 'none';
-      // Release backing buffer memory while in-game
       if (fxCanvas.width > 1) {
         fxCanvas.width = 1;
         fxCanvas.height = 1;
@@ -154,7 +181,7 @@
     const h = fxCanvas.height;
     fxCtx.clearRect(0, 0, w, h);
 
-    // Smooth failing-battery neon lamp flicker over the VibeJam wall poster (soft radial glow, no hard box)
+    // Smooth failing-battery neon lamp flicker over the VibeJam wall poster
     const cyc = t % 4.6;
     let flicker = 1.0;
     if (cyc > 0.35 && cyc < 0.43) flicker = 0.08;
@@ -181,8 +208,8 @@
       fxCtx.fill();
     } else {
       const pg = fxCtx.createRadialGradient(cx, cy, rad * 0.04, cx, cy, rad * 1.1);
-      pg.addColorStop(0, `rgba(170, 125, 255, ${(0.18 * flicker).toFixed(3)})`);
-      pg.addColorStop(0.45, `rgba(115, 235, 210, ${(0.08 * flicker).toFixed(3)})`);
+      pg.addColorStop(0, XMAS_MODE ? `rgba(255, 195, 110, ${(0.18 * flicker).toFixed(3)})` : `rgba(170, 125, 255, ${(0.18 * flicker).toFixed(3)})`);
+      pg.addColorStop(0.45, XMAS_MODE ? `rgba(255, 85, 95, ${(0.08 * flicker).toFixed(3)})` : `rgba(115, 235, 210, ${(0.08 * flicker).toFixed(3)})`);
       pg.addColorStop(1, 'rgba(115, 235, 210, 0)');
       fxCtx.fillStyle = pg;
       fxCtx.beginPath();
@@ -195,7 +222,7 @@
       m.x += m.vx * dt;
       if (m.x - m.rx > w) m.x = -m.rx;
       const g = fxCtx.createRadialGradient(m.x, m.y, 4, m.x, m.y, m.rx);
-      g.addColorStop(0, `rgba(120, 235, 195, ${m.a.toFixed(3)})`);
+      g.addColorStop(0, XMAS_MODE ? `rgba(185, 230, 255, ${m.a.toFixed(3)})` : `rgba(120, 235, 195, ${m.a.toFixed(3)})`);
       g.addColorStop(1, 'rgba(120, 235, 195, 0)');
       fxCtx.fillStyle = g;
       fxCtx.beginPath();
@@ -203,23 +230,62 @@
       fxCtx.fill();
     }
 
-    // Diagonal rain
-    fxCtx.lineWidth = 1;
-    fxCtx.strokeStyle = 'rgba(175, 245, 220, 0.16)';
-    fxCtx.beginPath();
-    for (const d of drops) {
-      d.x -= d.spd * 0.14 * dt;
-      d.y += d.spd * dt;
-      if (d.y - d.len > h || d.x < -16) {
-        d.x = Math.random() * (w + 60);
-        d.y = -d.len - Math.random() * 40;
+    if (XMAS_MODE) {
+      // Twinkling top Christmas garland lights
+      for (const l of xmasLights) {
+        const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.4 + l.ph));
+        const lg = fxCtx.createRadialGradient(l.x, l.y, 1, l.x, l.y, 14);
+        lg.addColorStop(0, l.col);
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        fxCtx.globalAlpha = pulse * 0.65;
+        fxCtx.fillStyle = lg;
+        fxCtx.beginPath();
+        fxCtx.arc(l.x, l.y, 14, 0, Math.PI * 2);
+        fxCtx.fill();
+        fxCtx.globalAlpha = 0.9;
+        fxCtx.fillStyle = '#fffdf7';
+        fxCtx.beginPath();
+        fxCtx.arc(l.x, l.y, 1.5, 0, Math.PI * 2);
+        fxCtx.fill();
       }
-      fxCtx.moveTo(d.x, d.y);
-      fxCtx.lineTo(d.x - d.len * 0.14, d.y + d.len);
-    }
-    fxCtx.stroke();
+      fxCtx.globalAlpha = 1;
 
-    // Rising embers
+      // Falling swaying snowflakes
+      fxCtx.fillStyle = '#f2f9ff';
+      for (const s of drops) {
+        s.x += (Math.sin(t * 0.9 + s.ph) * 14 - 4) * dt;
+        s.y += s.spd * dt;
+        if (s.y > h + 6) {
+          s.y = -6;
+          s.x = Math.random() * w;
+        }
+        if (s.x < -6) s.x = w + 4;
+        else if (s.x > w + 6) s.x = -4;
+        fxCtx.globalAlpha = s.a;
+        fxCtx.beginPath();
+        fxCtx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        fxCtx.fill();
+      }
+      fxCtx.globalAlpha = 1;
+    } else {
+      // Diagonal rain
+      fxCtx.lineWidth = 1;
+      fxCtx.strokeStyle = 'rgba(175, 245, 220, 0.16)';
+      fxCtx.beginPath();
+      for (const d of drops) {
+        d.x -= d.spd * 0.14 * dt;
+        d.y += d.spd * dt;
+        if (d.y - d.len > h || d.x < -16) {
+          d.x = Math.random() * (w + 60);
+          d.y = -d.len - Math.random() * 40;
+        }
+        fxCtx.moveTo(d.x, d.y);
+        fxCtx.lineTo(d.x - d.len * 0.14, d.y + d.len);
+      }
+      fxCtx.stroke();
+    }
+
+    // Rising embers / festive golden sparkles
     for (const e of embers) {
       e.x += (e.vx + Math.sin(t * 1.8 + e.ph) * 8) * dt;
       e.y += e.vy * dt;
@@ -227,7 +293,7 @@
         e.x = w * (0.28 + Math.random() * 0.72);
         e.y = h + 8;
       }
-      fxCtx.fillStyle = e.warm ? 'rgba(255, 184, 92, 0.55)' : 'rgba(134, 255, 190, 0.52)';
+      fxCtx.fillStyle = e.warm ? 'rgba(255, 210, 92, 0.65)' : (XMAS_MODE ? 'rgba(255, 92, 106, 0.55)' : 'rgba(134, 255, 190, 0.52)');
       fxCtx.beginPath();
       fxCtx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
       fxCtx.fill();

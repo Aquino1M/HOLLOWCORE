@@ -288,6 +288,26 @@
       accent: [1.0, 0.86, 0.28],
       rim: [1.0, 0.78, 0.16],
       portraitGlow: '#ffd24d'
+    },
+    {
+      id: 'rin_santa_2026',
+      cost: 600,
+      art: './assets/skins/rin_santa_2026.jpg',
+      namePt: 'RIN PAPAI NOEL',
+      nameEn: 'SANTA RIN',
+      descPt: 'Skin Lendária de tempo limitado (até 30/12)! Casaco tático natalino, gorro 3D do Papai Noel, faixa do Brasil e rastro de neve dourada.',
+      descEn: 'Limited-time Legendary skin (until Dec 30)! Tactical Santa coat, 3D Santa hat, Brazil armband and golden snow dash trail.',
+      rarity: 'legendary',
+      limited: true,
+      tagPt: 'NATAL 2026',
+      tagEn: 'XMAS 2026',
+      availableUntil: '2026-12-30T23:59:59-03:00',
+      active: 1,
+      hair: [0.92, 0.94, 0.98],
+      suit: [0.76, 0.08, 0.11],
+      accent: [1.0, 0.94, 0.85],
+      rim: [1.0, 0.28, 0.30],
+      portraitGlow: '#ff4d5e'
     }
   ];
 
@@ -623,6 +643,22 @@
       addPart(chestG, makeTaperedBlade(0.042, 0.016, 1.15, 0.028), 0x2b1e06, 0, 0.25, -0.16, 0, 0, 0.52);
       addPart(chestG, makeTaperedBlade(0.022, 0.008, 1.12, 0.016), 0xffd24d, 0, 0.25, -0.18, 0, 0, 0.52, [2.5, 1.9, 0.4]);
       addBox(chestG, 0.11, 0.026, 0.06, 0xffe485, -0.22, 0.64, -0.16, 0, 0, 0.52, [2.4, 2.0, 0.55]);
+    } else if (skId === 'rin_santa_2026') {
+      // 3D Santa Hat (white fur brim, tilted red cone tiers, white pom-pom) + fluffy collar/cuffs + gold belt buckle
+      addBox(headG, 0.30, 0.065, 0.30, 0xfaf7f2, 0, 0.25, 0.01, -0.08, 0, 0.06, [0.45, 0.45, 0.45]);
+      addBox(headG, 0.24, 0.095, 0.24, 0xd41c2c, 0.01, 0.33, -0.01, -0.14, 0, 0.12);
+      addBox(headG, 0.17, 0.085, 0.17, 0xc91423, 0.04, 0.41, -0.04, -0.22, 0, 0.24);
+      addBox(headG, 0.10, 0.075, 0.10, 0xb8101e, 0.10, 0.45, -0.07, -0.28, 0, 0.45);
+      addBox(headG, 0.085, 0.085, 0.085, 0xffffff, 0.16, 0.44, -0.09, 0, 0, 0, [0.75, 0.75, 0.75]);
+      // Fluffy white fur coat collar & gold waist buckle
+      addBox(chestG, 0.28, 0.06, 0.22, 0xfaf7f2, 0, 0.30, 0.0, 0, 0, 0, [0.3, 0.3, 0.3]);
+      addBox(chestG, 0.24, 0.045, 0.18, 0x3b2612, 0, -0.02, 0.02);
+      addBox(chestG, 0.085, 0.06, 0.04, 0xffd24d, 0, -0.02, 0.12, 0, 0, 0, [1.8, 1.4, 0.35]);
+      // White fur sleeve cuffs
+      for (const sgn of [-1, 1]) {
+        const grp = sgn < 0 ? armRG : armLG;
+        addBox(grp, 0.115, 0.045, 0.115, 0xfaf7f2, 0, -0.20, 0, 0, 0, 0, [0.25, 0.25, 0.25]);
+      }
     }
 
     if (head && headG.children.length) { head.add(headG); o._hcGear.push(headG); }
@@ -903,6 +939,10 @@
     else if (skId === 'rin_cyber') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 3, 4.2, 0.9, [1.5, 0.5, 2.5]);
     else if (skId === 'rin_frost') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 3, 4.2, 0.9, [0.6, 2.1, 2.5]);
     else if (skId === 'rin_gold') lv.fx.sparks?.(p.x, 0.7, p.z, dx, 0.3, dz, 4, 4.6, 1.0, [2.5, 2.0, 0.5]);
+    else if (skId === 'rin_santa_2026') {
+      lv.fx.sparks?.(p.x, 0.75, p.z, dx, 0.35, dz, 4, 4.0, 1.0, [2.2, 2.3, 2.5]);
+      lv.fx.sparks?.(p.x, 0.62, p.z, dx * 0.8, 0.25, dz * 0.8, 2, 3.8, 0.9, [2.4, 0.45, 0.45]);
+    }
   }
 
   // Execute the active power equipped in slotIdx (0=Q, 1=E, 2=F)
@@ -1035,10 +1075,46 @@
     refreshTitleMeta();
   }
 
+  function isSkinAvailable(sk) {
+    if (!sk?.availableUntil) return true;
+    const until = Date.parse(sk.availableUntil);
+    return Number.isNaN(until) ? true : Date.now() <= until;
+  }
+
+  function ensureXmasSkinStyles() {
+    if (document.getElementById('hc-xmas-skin-css')) return;
+    const st = document.createElement('style');
+    st.id = 'hc-xmas-skin-css';
+    st.textContent = `
+      .sk-tags{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 3px}
+      .sk-tag{font-family:var(--mono,'Share Tech Mono',monospace);font-size:9.5px;font-weight:700;letter-spacing:.08em;padding:2px 6px;border-radius:3px;text-transform:uppercase;line-height:1.2}
+      .sk-tag.leg{background:linear-gradient(90deg,#ffd24d,#ff9f2e);color:#1d1202;box-shadow:0 0 8px rgba(255,210,77,.4)}
+      .sk-tag.lim{background:#e0283c;color:#fff6f7;box-shadow:0 0 8px rgba(224,40,60,.45)}
+      .sk-tag.ev{background:#1cc76b;color:#031a0d}
+      .sk-tag.dl{background:rgba(255,255,255,.12);color:#ffe7a3;border:1px solid rgba(255,210,77,.45)}
+      #shop .shop-card.legendary{border-color:#ffd24d;background:linear-gradient(145deg,rgba(46,12,16,.92),rgba(16,10,12,.94));box-shadow:0 0 18px rgba(255,210,77,.22),inset 0 0 22px rgba(224,40,60,.12)}
+      #shop .shop-card.legendary .shop-nm{color:#ffe48a}
+      .inv-skin.legendary{border-color:#ffd24d;background:linear-gradient(145deg,rgba(46,12,16,.88),rgba(12,10,12,.92));box-shadow:0 0 14px rgba(255,210,77,.2)}
+      .inv-skin-meta{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0;text-align:left}
+    `;
+    document.head.appendChild(st);
+  }
+
+  function renderSkinTagsHtml(sk, pt, showDeadline) {
+    if (!sk?.rarity && !sk?.limited && !sk?.tagPt) return '';
+    const parts = [];
+    if (sk.rarity === 'legendary') parts.push(`<span class="sk-tag leg">${pt ? 'LENDÁRIA' : 'LEGENDARY'}</span>`);
+    if (sk.limited) parts.push(`<span class="sk-tag lim">${pt ? 'LIMITADA' : 'LIMITED'}</span>`);
+    if (sk.tagPt || sk.tagEn) parts.push(`<span class="sk-tag ev">${pt ? sk.tagPt : sk.tagEn}</span>`);
+    if (showDeadline && sk.availableUntil) parts.push(`<span class="sk-tag dl">${pt ? 'ATÉ 30/12' : 'UNTIL 12/30'}</span>`);
+    return `<div class="sk-tags">${parts.join('')}</div>`;
+  }
+
   function buyOrEquipSkin(skinId) {
     const sk = SKINS.find((s) => s.id === skinId);
     if (!sk) return { ok: false };
     if (!state.ownedSkins.includes(skinId)) {
+      if (!isSkinAvailable(sk)) return { ok: false, reason: 'expired' };
       if (state.credits < sk.cost) return { ok: false, reason: 'funds' };
       state.credits -= sk.cost;
       state.ownedSkins.push(skinId);
@@ -1378,12 +1454,17 @@
         grid.appendChild(card);
       }
     } else {
-      for (const sk of SKINS) {
+      ensureXmasSkinStyles();
+      // Put limited/legendary seasonal skins at the top of the Shop
+      const shopSkins = [...SKINS]
+        .filter((sk) => state.ownedSkins.includes(sk.id) || isSkinAvailable(sk))
+        .sort((a, b) => (b.limited ? 1 : 0) - (a.limited ? 1 : 0));
+      for (const sk of shopSkins) {
         const owned = state.ownedSkins.includes(sk.id);
         const canBuy = !owned && state.credits >= sk.cost;
 
         const card = document.createElement('div');
-        card.className = 'shop-card' + (owned ? ' owned' : '');
+        card.className = 'shop-card' + (owned ? ' owned' : '') + (sk.rarity === 'legendary' ? ' legendary' : '');
 
         let btnText, btnCls;
         if (owned) {
@@ -1399,6 +1480,7 @@
             <div class="ico-wrap skin-wrap">${skinIconSvg(sk)}</div>
             <div class="shop-info">
               <div class="shop-nm">${pt ? sk.namePt : sk.nameEn}</div>
+              ${renderSkinTagsHtml(sk, pt, !owned)}
               <div class="shop-tx">${pt ? sk.descPt : sk.descEn}</div>
             </div>
           </div>
@@ -1547,16 +1629,20 @@
     }
 
     // 3. Render Unlocked Skins
+    ensureXmasSkinStyles();
     skinsWrap.innerHTML = '';
     for (const skinId of state.ownedSkins) {
       const sk = SKINS.find((s) => s.id === skinId);
       if (!sk) continue;
       const active = state.activeSkin === sk.id;
       const card = document.createElement('div');
-      card.className = 'inv-skin' + (active ? ' eq' : '');
+      card.className = 'inv-skin' + (active ? ' eq' : '') + (sk.rarity === 'legendary' ? ' legendary' : '');
       card.innerHTML = `
         <div class="ico-wrap sm">${skinIconSvg(sk)}</div>
-        <div class="inv-skin-nm">${pt ? sk.namePt : sk.nameEn}</div>
+        <div class="inv-skin-meta">
+          <div class="inv-skin-nm">${pt ? sk.namePt : sk.nameEn}</div>
+          ${renderSkinTagsHtml(sk, pt, false)}
+        </div>
         <span class="inv-badge">${active ? (pt ? 'EM USO ✓' : 'ACTIVE ✓') : (pt ? 'USAR' : 'USE')}</span>
       `;
       card.addEventListener('click', (ev) => {
@@ -1868,6 +1954,7 @@
     equipPowerToSlot,
     clearSlot,
     buyOrEquipSkin,
+    isSkinAvailable,
     applyLoadout,
     resetRunBank,
     addBonusCredits,
