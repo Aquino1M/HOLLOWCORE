@@ -407,6 +407,16 @@ body.touch .cross i:nth-child(4){width:10px;height:2.5px;top:-1.25px;left:1px}
   #hc-rotate-lock{display:flex!important}
 }
 
+/* Responsive PC #title scaling so 100% zoom (with bookmarks bar / 600px+ height) never clips logo or buttons */
+body:not(.touch) #title{justify-content:center;padding:clamp(14px,3.2vh,44px) calc(4vw + var(--sr)) clamp(14px,3.2vh,44px) calc(6vw + var(--sl));overflow:hidden}
+body:not(.touch) #title .studio{margin-bottom:clamp(4px,.9vh,10px);font-size:clamp(10px,1.4vh,12px);padding:clamp(2px,.45vh,4px) 10px}
+body:not(.touch) #title .wordmark{font-size:clamp(28px,6.8vh,68px)}
+body:not(.touch) #title .logo .line{margin-top:clamp(5px,1vh,12px);font-size:clamp(10px,1.35vh,12px)}
+body:not(.touch) #title .menu{gap:clamp(4px,.75vh,8px);margin-top:clamp(10px,2vh,24px)}
+body:not(.touch) #title .menu .btn{padding:clamp(6px,1.15vh,12px) 16px;font-size:clamp(11px,1.65vh,14px)}
+body:not(.touch) #title .meta-bar{margin-top:clamp(7px,1.35vh,14px);gap:14px;font-size:clamp(9.5px,1.3vh,11px)}
+body:not(.touch) #title .hint{margin-top:clamp(6px,1.25vh,16px);font-size:clamp(9.5px,1.3vh,11px);line-height:1.45}
+
 /* Dedicated Mobile Landscape Menu & HUD Scale (PC layout untouched, same account/data/sound) */
 body.touch #title{justify-content:center!important;padding:calc(10px + var(--st)) calc(4vw + var(--sr)) calc(10px + var(--sb)) calc(4vw + var(--sl))!important}
 body.touch #title .studio{font-size:9px!important;letter-spacing:.26em!important;margin-bottom:4px!important;padding:2px 8px!important}
