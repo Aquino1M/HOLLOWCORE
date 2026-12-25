@@ -67,7 +67,7 @@
 
   function drawMap() {
     if (!open || !ctx || !canvas) return;
-    const lv = window.__hc?.game || null;
+    const lv = window.__HC_GAME?.() || window.__hc?.game || null;
     if (!lv?.level || !lv?.player) return;
 
     const pt = isPt();
@@ -247,7 +247,8 @@
   function setOpen(next) {
     ensureDom();
     const hudOn = !!document.querySelector('.hud.on');
-    open = !!(next && hudOn && window.__hc?.game?.level);
+    const lv = window.__HC_GAME?.() || window.__hc?.game || null;
+    open = !!(next && hudOn && lv?.level);
     overlay.classList.toggle('on', open);
     if (drawTimer) { clearInterval(drawTimer); drawTimer = 0; }
     if (open) {
