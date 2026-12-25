@@ -217,7 +217,10 @@
       .upd-item-txt{font-size:14px;line-height:1.5;color:#d8f2e6}
       .upd-item-txt b{color:#ffffff;font-weight:700}
       .upd-foot{display:flex;justify-content:center;padding:8px 0 4px}
+      .upd-top-back{position:fixed;top:18px;right:22px;z-index:22;font-family:var(--mono,'Share Tech Mono',monospace);font-size:12px;font-weight:700;letter-spacing:.16em;padding:9px 16px;background:rgba(6,22,22,.94);border:1px solid #86ffbe;color:#86ffbe;cursor:pointer;text-transform:uppercase;clip-path:polygon(0 0,calc(100% - 8px) 0,100% 8px,100% 100%,8px 100%,0 calc(100% - 8px));box-shadow:0 4px 16px rgba(0,0,0,.55);transition:background .15s,color .15s}
+      .upd-top-back:hover{background:#86ffbe;color:#031010}
       @media(max-width:600px){
+        .upd-top-back{top:12px;right:12px;padding:7px 12px;font-size:11px}
         .upd-timeline{padding-left:20px}
         .upd-day::before{left:-18px;width:12px;height:12px}
         .upd-item{flex-direction:column;gap:7px}
@@ -277,6 +280,7 @@
     }).join('');
 
     screenEl.innerHTML = `
+      <button type="button" class="upd-top-back" data-upd-close>✕ ${pt ? 'VOLTAR' : 'BACK'}</button>
       <div class="upd-wrap">
         <div class="upd-hdr">
           <div class="upd-eyebrow">HOLLOWCORE · ${pt ? 'DIÁRIO DE BORDO' : 'CHANGELOG'}</div>
