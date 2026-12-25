@@ -371,6 +371,8 @@ body.touch:not(.upright) .wmove{left:calc(22px + var(--sl))}
 body.touch:not(.upright) .waim{right:calc(22px + var(--sr));border-color:rgba(255,181,77,.65);background:radial-gradient(circle,rgba(255,181,77,.10),transparent 70%)}
 body.touch .hud.on .well{opacity:.58}
 body.touch #hc-touch-map-btn,body.touch #hc-touch-fs-btn{display:flex!important}
+.hud .radar{background:radial-gradient(circle at 50% 50%,rgba(12,48,40,.92),rgba(4,20,18,.96))!important;border-color:rgba(134,255,190,.82)!important;box-shadow:0 4px 18px rgba(0,0,0,.62),inset 0 0 18px rgba(134,255,190,.12)}
+.radar .north{color:#b8ffe0!important;font-weight:700!important}
 body.touch .cross{z-index:7!important}
 body.touch .cross i{box-shadow:0 0 3px #000,0 0 6px var(--cross-col,var(--g))}
 @media (min-width:700px) and (orientation:portrait){

@@ -121,8 +121,8 @@
 
     ctx.clearRect(0, 0, cw, ch);
 
-    // Draw seen cells
-    ctx.fillStyle = 'rgba(134,255,190,0.14)';
+    // Draw seen cells (bright & crisp)
+    ctx.fillStyle = 'rgba(134,255,190,0.28)';
     for (let z = minZ; z <= maxZ; z++) {
       for (let x = minX; x <= maxX; x++) {
         const i = lvGrid.idx(x, z);
@@ -131,16 +131,16 @@
         if (cell === 1 || cell === 2) {
           ctx.fillRect(ox + (x - minX) * cellPx, oz + (z - minZ) * cellPx, cellPx + 0.6, cellPx + 0.6);
         } else if (cell === 3) {
-          ctx.fillStyle = 'rgba(134,255,190,0.28)';
+          ctx.fillStyle = 'rgba(155,255,210,0.48)';
           ctx.fillRect(ox + (x - minX) * cellPx + cellPx * 0.12, oz + (z - minZ) * cellPx + cellPx * 0.12, cellPx * 0.76, cellPx * 0.76);
-          ctx.fillStyle = 'rgba(134,255,190,0.14)';
+          ctx.fillStyle = 'rgba(134,255,190,0.28)';
         }
       }
     }
 
-    // Wall outlines
-    ctx.strokeStyle = 'rgba(134,255,190,0.82)';
-    ctx.lineWidth = Math.max(1.2, cellPx * 0.08);
+    // Wall outlines (crisp bright emerald)
+    ctx.strokeStyle = '#9dffce';
+    ctx.lineWidth = Math.max(2, cellPx * 0.12);
     ctx.beginPath();
     const isSolid = (x, z) => !lvGrid.inBounds(x, z) || lvGrid.cell[lvGrid.idx(x, z)] === 0;
     for (let z = minZ; z <= maxZ; z++) {
