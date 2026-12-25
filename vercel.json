@@ -12,11 +12,22 @@
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=3600, stale-while-revalidate=86400" }
       ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
+      ]
     }
   ],
   "rewrites": [
     { "source": "/", "destination": "/game/index.html" },
     { "source": "/assets/:path*", "destination": "/game/assets/:path*" },
+    { "source": "/manifest.webmanifest", "destination": "/game/manifest.webmanifest" },
+    { "source": "/sw.js", "destination": "/game/sw.js" },
+    { "source": "/icon-192.png", "destination": "/game/icon-192.png" },
+    { "source": "/icon-512.png", "destination": "/game/icon-512.png" },
     { "source": "/favicon-32.png", "destination": "/game/favicon-32.png" },
     { "source": "/favicon.svg", "destination": "/game/favicon.svg" }
   ]

@@ -393,3 +393,31 @@ body.touch .cross i:nth-child(4){width:10px;height:2.5px;top:-1.25px;left:1px}
   body.upright{--deck:300px;--ring:142px;--rx:116px;--ry:110px;--roll:78px;--spell:62px;--roll-x:210px;--roll-y:28px;--arc-x:184px;--arc-y:126px;--flare-x:108px;--flare-y:168px;--od-x:28px;--od-y:168px;--armsW:196px}
 }
 
+/* PWA Install button highlight */
+#title .menu .hc-install-btn{border-color:rgba(134,255,190,.68);background:rgba(134,255,190,.12)}
+
+/* Rotate-to-landscape overlay (mobile portrait only) */
+#hc-rotate-lock{position:fixed;inset:0;z-index:9998;display:none;align-items:center;justify-content:center;padding:24px;background:rgba(2,8,9,.96);color:#e8fff4;font-family:var(--mono,monospace);text-align:center}
+.hc-rot-box{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:300px;padding:24px;border:1.5px solid #86ffbe;background:rgba(7,24,21,.92);box-shadow:0 12px 40px rgba(0,0,0,.7)}
+.hc-rot-box b{font-size:44px;color:#86ffbe;line-height:1;animation:hcRotSpin 2.2s ease-in-out infinite}
+.hc-rot-box span{font-size:13px;font-weight:700;letter-spacing:.14em}
+.hc-rot-box small{font-size:11px;color:#9ccab6;letter-spacing:.06em}
+@keyframes hcRotSpin{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
+@media (pointer:coarse) and (orientation:portrait){
+  #hc-rotate-lock{display:flex!important}
+}
+
+/* Dedicated Mobile Landscape Menu & HUD Scale (PC layout untouched, same account/data/sound) */
+body.touch #title{justify-content:center!important;padding:calc(10px + var(--st)) calc(4vw + var(--sr)) calc(10px + var(--sb)) calc(4vw + var(--sl))!important}
+body.touch #title .studio{font-size:9px!important;letter-spacing:.26em!important;margin-bottom:4px!important;padding:2px 8px!important}
+body.touch #title .wordmark{font-size:clamp(22px,6.4vh,38px)!important}
+body.touch #title .logo .line{display:none!important}
+body.touch #title .menu{display:grid!important;grid-template-columns:repeat(2,minmax(136px,196px))!important;gap:6px!important;margin-top:10px!important;min-width:0!important;max-width:410px!important}
+body.touch #title .menu .btn{padding:7px 10px!important;font-size:11px!important;letter-spacing:.1em!important;min-height:36px}
+body.touch #title .meta-bar{font-size:9.5px!important;gap:10px!important;margin-top:8px!important;max-width:410px}
+body.touch #title .hint{display:none!important}
+body.touch .hud .vitals .bar{height:8px}
+body.touch .hud .arms .ammo .mag{font-size:max(18px,calc(var(--u) * 2.1))}
+body.touch .hud .arms .ammo .res{font-size:max(11px,calc(var(--u) * 1.1))}
+body.touch .hud .radar{width:max(104px,calc(var(--u) * 10.6))!important;height:max(104px,calc(var(--u) * 10.6))!important}
+
