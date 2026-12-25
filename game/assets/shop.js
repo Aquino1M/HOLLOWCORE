@@ -295,19 +295,24 @@
       art: './assets/skins/rin_santa_2026.jpg',
       namePt: 'RIN PAPAI NOEL',
       nameEn: 'SANTA RIN',
-      descPt: 'Skin Lendária de tempo limitado (até 30/12)! Casaco tático natalino, gorro 3D do Papai Noel, faixa do Brasil e rastro de neve dourada.',
-      descEn: 'Limited-time Legendary skin (until Dec 30)! Tactical Santa coat, 3D Santa hat, Brazil armband and golden snow dash trail.',
+      descPt: 'Skin Lendária limitada (até 30/12)! Gorro 3D, faixa do Brasil, aura dourada e pegadas de neve. Bônus: +12% Ataque, +6% Velocidade, +10% Créditos.',
+      descEn: 'Limited Legendary skin (until Dec 30)! 3D Santa hat, Brazil armband, golden aura & snow footsteps. Bonus: +12% ATK, +6% Speed, +10% Credits.',
       rarity: 'legendary',
       limited: true,
       tagPt: 'NATAL 2026',
       tagEn: 'XMAS 2026',
+      bonusPt: '+12% ATK · +6% VEL · +10% CR',
+      bonusEn: '+12% ATK · +6% SPD · +10% CR',
+      dmgMult: 1.12,
+      spdMult: 1.06,
+      crMult: 1.10,
       availableUntil: '2026-12-30T23:59:59-03:00',
       active: 1,
       hair: [0.92, 0.94, 0.98],
       suit: [0.76, 0.08, 0.11],
-      accent: [1.0, 0.94, 0.85],
-      rim: [1.0, 0.28, 0.30],
-      portraitGlow: '#ff4d5e'
+      accent: [1.0, 0.88, 0.35],
+      rim: [1.28, 0.92, 0.24],
+      portraitGlow: '#ffd24d'
     }
   ];
 
@@ -644,21 +649,35 @@
       addPart(chestG, makeTaperedBlade(0.022, 0.008, 1.12, 0.016), 0xffd24d, 0, 0.25, -0.18, 0, 0, 0.52, [2.5, 1.9, 0.4]);
       addBox(chestG, 0.11, 0.026, 0.06, 0xffe485, -0.22, 0.64, -0.16, 0, 0, 0.52, [2.4, 2.0, 0.55]);
     } else if (skId === 'rin_santa_2026') {
-      // 3D Santa Hat (white fur brim, tilted red cone tiers, white pom-pom) + fluffy collar/cuffs + gold belt buckle
-      addBox(headG, 0.30, 0.065, 0.30, 0xfaf7f2, 0, 0.25, 0.01, -0.08, 0, 0.06, [0.45, 0.45, 0.45]);
-      addBox(headG, 0.24, 0.095, 0.24, 0xd41c2c, 0.01, 0.33, -0.01, -0.14, 0, 0.12);
-      addBox(headG, 0.17, 0.085, 0.17, 0xc91423, 0.04, 0.41, -0.04, -0.22, 0, 0.24);
-      addBox(headG, 0.10, 0.075, 0.10, 0xb8101e, 0.10, 0.45, -0.07, -0.28, 0, 0.45);
-      addBox(headG, 0.085, 0.085, 0.085, 0xffffff, 0.16, 0.44, -0.09, 0, 0, 0, [0.75, 0.75, 0.75]);
+      // 3D Santa Hat (crisp non-blown-out white fur brim, tilted red cone tiers, white pom-pom)
+      addBox(headG, 0.29, 0.06, 0.29, 0xf2f0eb, 0, 0.25, 0.01, -0.08, 0, 0.06, [0.14, 0.14, 0.16]);
+      addBox(headG, 0.23, 0.09, 0.23, 0xc81626, 0.01, 0.33, -0.01, -0.14, 0, 0.12);
+      addBox(headG, 0.16, 0.08, 0.16, 0xb8101f, 0.04, 0.40, -0.04, -0.22, 0, 0.24);
+      addBox(headG, 0.095, 0.07, 0.095, 0xa30e1b, 0.10, 0.45, -0.07, -0.28, 0, 0.45);
+      addBox(headG, 0.082, 0.082, 0.082, 0xf5f5f5, 0.16, 0.44, -0.09, 0, 0, 0, [0.22, 0.22, 0.24]);
+      // Golden Legendary Halo / Aura Ring behind head & shoulders
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        addBox(headG, 0.065, 0.018, 0.018, 0xffd24d, Math.cos(ang) * 0.24, 0.32 + Math.sin(ang) * 0.24, -0.14, 0, 0, ang + Math.PI / 2, [2.2, 1.75, 0.38], 0.85);
+      }
       // Fluffy white fur coat collar & gold waist buckle
-      addBox(chestG, 0.28, 0.06, 0.22, 0xfaf7f2, 0, 0.30, 0.0, 0, 0, 0, [0.3, 0.3, 0.3]);
+      addBox(chestG, 0.27, 0.055, 0.21, 0xf0eee9, 0, 0.30, 0.0, 0, 0, 0, [0.1, 0.1, 0.12]);
       addBox(chestG, 0.24, 0.045, 0.18, 0x3b2612, 0, -0.02, 0.02);
-      addBox(chestG, 0.085, 0.06, 0.04, 0xffd24d, 0, -0.02, 0.12, 0, 0, 0, [1.8, 1.4, 0.35]);
+      addBox(chestG, 0.085, 0.06, 0.04, 0xffd24d, 0, -0.02, 0.12, 0, 0, 0, [1.85, 1.45, 0.32]);
       // White fur sleeve cuffs
       for (const sgn of [-1, 1]) {
         const grp = sgn < 0 ? armRG : armLG;
-        addBox(grp, 0.115, 0.045, 0.115, 0xfaf7f2, 0, -0.20, 0, 0, 0, 0, [0.25, 0.25, 0.25]);
+        addBox(grp, 0.115, 0.042, 0.115, 0xf0eee9, 0, -0.20, 0, 0, 0, 0, [0.1, 0.1, 0.12]);
       }
+      // Brazil Flag Armband on left upper arm (green band + yellow diamond + blue globe)
+      addBox(armLG, 0.132, 0.062, 0.132, 0x009c3b, 0, -0.06, 0, 0, 0, 0, [0.15, 0.95, 0.32]);
+      addBox(armLG, 0.042, 0.042, 0.022, 0xffdf00, 0.068, -0.06, 0, 0, 0, Math.PI / 4, [1.6, 1.35, 0.18]);
+      addBox(armLG, 0.022, 0.022, 0.024, 0x002776, 0.070, -0.06, 0, 0, 0, 0, [0.2, 0.4, 1.2]);
+      addBox(armLG, 0.042, 0.042, 0.022, 0xffdf00, -0.068, -0.06, 0, 0, 0, Math.PI / 4, [1.6, 1.35, 0.18]);
+      addBox(armLG, 0.022, 0.022, 0.024, 0x002776, -0.070, -0.06, 0, 0, 0, 0, [0.2, 0.4, 1.2]);
+      // Side gold shoulder aura pips
+      addBox(armRG, 0.14, 0.018, 0.14, 0xffd24d, 0, 0.03, 0, 0, 0, 0, [2.0, 1.5, 0.3], 0.72);
+      addBox(armLG, 0.14, 0.018, 0.14, 0xffd24d, 0, 0.03, 0, 0, 0, 0, [2.0, 1.5, 0.3], 0.72);
     }
 
     if (head && headG.children.length) { head.add(headG); o._hcGear.push(headG); }
@@ -1092,6 +1111,7 @@
       .sk-tag.lim{background:#e0283c;color:#fff6f7;box-shadow:0 0 8px rgba(224,40,60,.45)}
       .sk-tag.ev{background:#1cc76b;color:#031a0d}
       .sk-tag.dl{background:rgba(255,255,255,.12);color:#ffe7a3;border:1px solid rgba(255,210,77,.45)}
+      .sk-tag.bon{background:rgba(255,210,77,.18);color:#ffe680;border:1px solid rgba(255,210,77,.65)}
       #shop .shop-card.legendary{border-color:#ffd24d;background:linear-gradient(145deg,rgba(46,12,16,.92),rgba(16,10,12,.94));box-shadow:0 0 18px rgba(255,210,77,.22),inset 0 0 22px rgba(224,40,60,.12)}
       #shop .shop-card.legendary .shop-nm{color:#ffe48a}
       .inv-skin.legendary{border-color:#ffd24d;background:linear-gradient(145deg,rgba(46,12,16,.88),rgba(12,10,12,.92));box-shadow:0 0 14px rgba(255,210,77,.2)}
@@ -1107,6 +1127,7 @@
     if (sk.limited) parts.push(`<span class="sk-tag lim">${pt ? 'LIMITADA' : 'LIMITED'}</span>`);
     if (sk.tagPt || sk.tagEn) parts.push(`<span class="sk-tag ev">${pt ? sk.tagPt : sk.tagEn}</span>`);
     if (showDeadline && sk.availableUntil) parts.push(`<span class="sk-tag dl">${pt ? 'ATÉ 30/12' : 'UNTIL 12/30'}</span>`);
+    if (sk.bonusPt || sk.bonusEn) parts.push(`<span class="sk-tag bon">${pt ? sk.bonusPt : sk.bonusEn}</span>`);
     return `<div class="sk-tags">${parts.join('')}</div>`;
   }
 

@@ -20,6 +20,8 @@
   let shopHintShownAt = 0;
   let lastShopThreshold = 0;
   let uiTimer = 0;
+  let snowStepT = 0;
+  let snowAuraT = 0;
 
   function isPt() {
     return (window.__HC_LANG?.get?.() || window.__HC_I18N?.lang || 'pt') === 'pt';
@@ -84,6 +86,27 @@
     const p = lv.player;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
+
+    // Santa Rin 2026: snow footsteps while walking + subtle golden legendary aura sparkles
+    const skId = window.__HC_SHOP?.state?.activeSkin || '';
+    if (skId === 'rin_santa_2026' && lv.fx) {
+      const spd = Math.hypot(p.vx || 0, p.vz || 0);
+      snowStepT += 0.05;
+      snowAuraT += 0.05;
+      if (spd > 0.55 && snowStepT >= 0.16) {
+        snowStepT = 0;
+        const side = (Math.floor(Date.now() / 160) & 1) ? 0.14 : -0.14;
+        const perpX = -(p.vz || 0) / (spd || 1) * side;
+        const perpZ = (p.vx || 0) / (spd || 1) * side;
+        lv.fx.dust?.(p.x + perpX, p.z + perpZ, 2, 0.22, 0.45, 0, 0);
+        lv.fx.sparks?.(p.x + perpX, 0.06, p.z + perpZ, 0, 0.35, 0, 2, 1.3, 0.65, [2.1, 2.25, 2.5]);
+      }
+      if (snowAuraT >= 0.32) {
+        snowAuraT = 0;
+        const a = Math.random() * Math.PI * 2;
+        lv.fx.sparks?.(p.x + Math.cos(a) * 0.42, 0.7 + Math.random() * 0.85, p.z + Math.sin(a) * 0.42, 0, 0.65, 0, 1, 1.4, 0.7, [2.4, 1.85, 0.42]);
+      }
+    }
 
     // #4: Thin laser sight from player torso to aim target
     const pScr = lv.td.screenOf?.(p.x, 1.15, p.z);
