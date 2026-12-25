@@ -14,6 +14,59 @@
   let targetMy = 0;
   let mx = 0;
   let my = 0;
+  let cachedArt = null;
+  let cachedTitleEl = null;
+  let cachedLoadEl = null;
+  let glowSpriteWarm = null;
+  let glowSpriteCool = null;
+  let dimSprite = null;
+  let mistSprite = null;
+  const lightSprites = new Map();
+
+  function makeRadSprite(size, stops) {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+    const r = size / 2;
+    const gr = g.createRadialGradient(r, r, r * 0.04, r, r, r);
+    for (const [o, col] of stops) gr.addColorStop(o, col);
+    g.fillStyle = gr;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  function ensureSprites() {
+    if (glowSpriteWarm) return;
+    glowSpriteWarm = makeRadSprite(128, [
+      [0, 'rgba(255,195,110,1)'],
+      [0.45, 'rgba(255,85,95,0.45)'],
+      [1, 'rgba(255,85,95,0)']
+    ]);
+    glowSpriteCool = makeRadSprite(128, [
+      [0, 'rgba(170,125,255,1)'],
+      [0.45, 'rgba(115,235,210,0.45)'],
+      [1, 'rgba(115,235,210,0)']
+    ]);
+    dimSprite = makeRadSprite(128, [
+      [0, 'rgba(2,5,9,1)'],
+      [0.65, 'rgba(2,5,9,0.55)'],
+      [1, 'rgba(2,5,9,0)']
+    ]);
+    mistSprite = makeRadSprite(128, [
+      [0, XMAS_MODE ? 'rgba(185,230,255,1)' : 'rgba(120,235,195,1)'],
+      [1, 'rgba(120,235,195,0)']
+    ]);
+  }
+
+  function getLightSprite(col) {
+    let s = lightSprites.get(col);
+    if (!s) {
+      s = makeRadSprite(32, [[0, col], [1, 'rgba(0,0,0,0)']]);
+      lightSprites.set(col, s);
+    }
+    return s;
+  }
 
   const drops = [];
   const embers = [];
@@ -139,10 +192,11 @@
   }
 
   function getActiveMenuHost() {
-    const loadEl = document.querySelector('#loading.on');
-    if (loadEl) return { el: loadEl, id: 'loading' };
-    const titleEl = document.querySelector('#title.on');
-    if (titleEl) return { el: titleEl, id: 'title' };
+    if (document.hidden) return null;
+    if (!cachedLoadEl) cachedLoadEl = document.getElementById('loading');
+    if (cachedLoadEl?.classList.contains('on')) return { el: cachedLoadEl, id: 'loading' };
+    if (!cachedTitleEl) cachedTitleEl = document.getElementById('title');
+    if (cachedTitleEl?.classList.contains('on')) return { el: cachedTitleEl, id: 'title' };
     return null;
   }
 
@@ -168,15 +222,20 @@
     const breathY = Math.cos(t * 0.29) * 2.8;
 
     if (active.id === 'title') {
-      const art = active.el.querySelector('.art');
-      if (art) {
-        art.style.opacity = '1';
-        art.style.animation = 'none';
-        art.style.transform = `translate3d(${(mx * -8 + breathX).toFixed(1)}px, ${(my * -5 + breathY).toFixed(1)}px, 0) scale(1.04)`;
+      if (!cachedArt || !active.el.contains(cachedArt)) {
+        cachedArt = active.el.querySelector('.art');
+        if (cachedArt) {
+          cachedArt.style.opacity = '1';
+          cachedArt.style.animation = 'none';
+        }
+      }
+      if (cachedArt) {
+        cachedArt.style.transform = `translate3d(${(mx * -8 + breathX).toFixed(1)}px, ${(my * -5 + breathY).toFixed(1)}px, 0) scale(1.04)`;
       }
     }
 
     ensureFxCanvas(active.el);
+    ensureSprites();
     const w = fxCanvas.width;
     const h = fxCanvas.height;
     fxCtx.clearRect(0, 0, w, h);
@@ -197,57 +256,38 @@
     const cy = h * 0.29;
     const rad = Math.max(w * 0.16, h * 0.28);
     if (flicker < 0.45) {
-      const dim = (0.45 - flicker) * 0.75;
-      const dg = fxCtx.createRadialGradient(cx, cy, rad * 0.05, cx, cy, rad);
-      dg.addColorStop(0, `rgba(2, 5, 9, ${dim.toFixed(3)})`);
-      dg.addColorStop(0.65, `rgba(2, 5, 9, ${(dim * 0.55).toFixed(3)})`);
-      dg.addColorStop(1, 'rgba(2, 5, 9, 0)');
-      fxCtx.fillStyle = dg;
-      fxCtx.beginPath();
-      fxCtx.arc(cx, cy, rad, 0, Math.PI * 2);
-      fxCtx.fill();
+      fxCtx.globalAlpha = Math.min(1, (0.45 - flicker) * 0.75);
+      fxCtx.drawImage(dimSprite, cx - rad, cy - rad, rad * 2, rad * 2);
     } else {
-      const pg = fxCtx.createRadialGradient(cx, cy, rad * 0.04, cx, cy, rad * 1.1);
-      pg.addColorStop(0, XMAS_MODE ? `rgba(255, 195, 110, ${(0.18 * flicker).toFixed(3)})` : `rgba(170, 125, 255, ${(0.18 * flicker).toFixed(3)})`);
-      pg.addColorStop(0.45, XMAS_MODE ? `rgba(255, 85, 95, ${(0.08 * flicker).toFixed(3)})` : `rgba(115, 235, 210, ${(0.08 * flicker).toFixed(3)})`);
-      pg.addColorStop(1, 'rgba(115, 235, 210, 0)');
-      fxCtx.fillStyle = pg;
-      fxCtx.beginPath();
-      fxCtx.arc(cx, cy, rad * 1.1, 0, Math.PI * 2);
-      fxCtx.fill();
+      const r2 = rad * 1.1;
+      fxCtx.globalAlpha = Math.min(1, 0.18 * flicker);
+      fxCtx.drawImage(XMAS_MODE ? glowSpriteWarm : glowSpriteCool, cx - r2, cy - r2, r2 * 2, r2 * 2);
     }
 
-    // Soft drifting mist
+    // Soft drifting mist (pre-rendered sprite)
     for (const m of mists) {
       m.x += m.vx * dt;
       if (m.x - m.rx > w) m.x = -m.rx;
-      const g = fxCtx.createRadialGradient(m.x, m.y, 4, m.x, m.y, m.rx);
-      g.addColorStop(0, XMAS_MODE ? `rgba(185, 230, 255, ${m.a.toFixed(3)})` : `rgba(120, 235, 195, ${m.a.toFixed(3)})`);
-      g.addColorStop(1, 'rgba(120, 235, 195, 0)');
-      fxCtx.fillStyle = g;
-      fxCtx.beginPath();
-      fxCtx.arc(m.x, m.y, m.rx, 0, Math.PI * 2);
-      fxCtx.fill();
+      fxCtx.globalAlpha = m.a;
+      fxCtx.drawImage(mistSprite, m.x - m.rx, m.y - m.rx, m.rx * 2, m.rx * 2);
     }
+    fxCtx.globalAlpha = 1;
 
     if (XMAS_MODE) {
-      // Twinkling top Christmas garland lights
+      // Twinkling top Christmas garland lights (pre-rendered sprites)
       for (const l of xmasLights) {
         const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.4 + l.ph));
-        const lg = fxCtx.createRadialGradient(l.x, l.y, 1, l.x, l.y, 14);
-        lg.addColorStop(0, l.col);
-        lg.addColorStop(1, 'rgba(0,0,0,0)');
         fxCtx.globalAlpha = pulse * 0.65;
-        fxCtx.fillStyle = lg;
-        fxCtx.beginPath();
-        fxCtx.arc(l.x, l.y, 14, 0, Math.PI * 2);
-        fxCtx.fill();
-        fxCtx.globalAlpha = 0.9;
-        fxCtx.fillStyle = '#fffdf7';
-        fxCtx.beginPath();
-        fxCtx.arc(l.x, l.y, 1.5, 0, Math.PI * 2);
-        fxCtx.fill();
+        fxCtx.drawImage(getLightSprite(l.col), l.x - 14, l.y - 14, 28, 28);
       }
+      fxCtx.globalAlpha = 0.9;
+      fxCtx.fillStyle = '#fffdf7';
+      fxCtx.beginPath();
+      for (const l of xmasLights) {
+        fxCtx.moveTo(l.x + 1.5, l.y);
+        fxCtx.arc(l.x, l.y, 1.5, 0, Math.PI * 2);
+      }
+      fxCtx.fill();
       fxCtx.globalAlpha = 1;
 
       // Falling swaying snowflakes
@@ -332,5 +372,6 @@
     checkLoop();
   }
 
+  document.addEventListener('visibilitychange', checkLoop);
   window.addEventListener('DOMContentLoaded', attachScreenObservers);
 })();

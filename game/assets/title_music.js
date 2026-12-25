@@ -183,7 +183,10 @@
   }
 
   function stepFade() {
-    if (!audio) return;
+    if (!audio || document.hidden) {
+      if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = 0; }
+      return;
+    }
     const diff = targetVol - audio.volume;
     if (Math.abs(diff) < 0.015) {
       audio.volume = targetVol;

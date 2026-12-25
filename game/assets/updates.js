@@ -337,12 +337,16 @@
     if (howtoBtn) menu.insertBefore(btn, howtoBtn);
     else menu.appendChild(btn);
 
-    // Keep label synced when toggling PT/EN
-    setInterval(() => {
+    // Keep label synced when toggling PT/EN (event-driven, zero permanent polling)
+    const syncLabel = () => {
       const sp = btn.querySelector('span');
       const want = label();
       if (sp && sp.textContent !== want) sp.textContent = want;
-    }, 600);
+    };
+    document.addEventListener('click', (e) => {
+      if (e.target?.closest?.('#lang, [data-lang], .lang-btn')) setTimeout(syncLabel, 60);
+    }, true);
+    window.addEventListener('focus', syncLabel, { passive: true });
   }
 
   window.addEventListener('keydown', (e) => {

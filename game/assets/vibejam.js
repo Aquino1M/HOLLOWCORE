@@ -394,14 +394,18 @@
     if (screenName === 'won' || screenName === 'dead') syncEndScreenReviewButton(screenName);
   }
 
-  // Re-render when PT/EN language toggles
-  setInterval(() => {
+  // Re-render when PT/EN language toggles (event-driven, zero permanent polling)
+  function syncVjLang() {
     const nowLang = getLang();
     if (nowLang !== lastLang) {
       lastLang = nowLang;
       if (currentScreen === 'title') renderWidget();
     }
-  }, 500);
+  }
+  document.addEventListener('click', (e) => {
+    if (e.target?.closest?.('#lang, [data-lang], .lang-btn')) setTimeout(syncVjLang, 60);
+  }, true);
+  window.addEventListener('focus', syncVjLang, { passive: true });
 
   // =========================================================================
   // PERSONALIZED NARRATOR VOICE & RADIO SUBTITLES (REPLACES "RIN" WITH VIBEJAM NAME)

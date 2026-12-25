@@ -21,6 +21,13 @@
   let lastShopThreshold = 0;
   let uiTimer = 0;
   let snowStepT = 0;
+  let cachedHudEl = null;
+  let cachedMoveLbl = null;
+  let cachedAimLbl = null;
+  let lastLaserCss = '';
+  let lastWpnText = '';
+  let lastObjText = '';
+  let fsBtnTimer = 0;
 
   function isPt() {
     return (window.__HC_LANG?.get?.() || window.__HC_I18N?.lang || 'pt') === 'pt';
@@ -31,7 +38,7 @@
     const st = document.createElement('style');
     st.id = 'hc-polish-css';
     st.textContent = `
-      #hc-laser{position:fixed;left:0;top:0;height:1.5px;transform-origin:0 50%;pointer-events:none;z-index:4;display:none;background:linear-gradient(90deg,rgba(134,255,190,.06),rgba(134,255,190,.42));box-shadow:0 0 6px rgba(134,255,190,.28)}
+      #hc-laser{position:fixed;left:0;top:0;height:1.5px;transform-origin:0 50%;pointer-events:none;z-index:4;display:none;background:linear-gradient(90deg,rgba(134,255,190,.06),rgba(134,255,190,.42));box-shadow:0 0 6px rgba(134,255,190,.28);contain:layout style}
       #hc-laser.lock{height:2px;background:linear-gradient(90deg,rgba(255,190,77,.1),rgba(255,190,77,.78));box-shadow:0 0 8px rgba(255,190,77,.48)}
       #hc-obj-arrow{position:fixed;z-index:6;pointer-events:none;display:none;transform:translate(-50%,-50%);font-family:var(--mono,'Share Tech Mono',monospace);font-size:11px;font-weight:700;letter-spacing:.08em;padding:3px 8px;border-radius:999px;background:rgba(4,14,15,.88);border:1.5px solid #86ffbe;color:#e8fff4;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.55)}
       #hc-wpn-near{position:fixed;z-index:6;pointer-events:none;display:none;transform:translate(-50%,-100%);font-family:var(--mono,'Share Tech Mono',monospace);font-size:11px;font-weight:700;letter-spacing:.1em;padding:3px 9px;border-radius:3px;background:rgba(4,14,15,.92);border:1.5px solid #53eeff;color:#ffffff;white-space:nowrap;box-shadow:0 3px 12px rgba(0,0,0,.6)}
@@ -68,7 +75,8 @@
 
   function updateHudPolish() {
     if (document.hidden) return;
-    const hudOn = !!document.querySelector('.hud.on');
+    if (!cachedHudEl) cachedHudEl = document.querySelector('.hud');
+    const hudOn = !!cachedHudEl?.classList.contains('on');
     if (!hudOn) {
       if (laserEl && laserEl.style.display !== 'none') laserEl.style.display = 'none';
       if (objArrowEl && objArrowEl.style.display !== 'none') objArrowEl.style.display = 'none';
@@ -96,8 +104,8 @@
     const skId = window.__HC_SHOP?.state?.activeSkin || '';
     if (skId === 'rin_santa_2026' && lv.fx) {
       const spd = Math.hypot(p.vx || 0, p.vz || 0);
-      snowStepT += 0.05;
-      if (spd > 0.55 && snowStepT >= 0.16) {
+      snowStepT += 0.09;
+      if (spd > 0.55 && snowStepT >= 0.18) {
         snowStepT = 0;
         const side = (Math.floor(Date.now() / 160) & 1) ? 0.14 : -0.14;
         const perpX = -(p.vz || 0) / (spd || 1) * side;
@@ -117,10 +125,14 @@
       if (len > 22) {
         const ang = Math.atan2(dy, dx);
         laserEl.style.display = 'block';
-        laserEl.style.left = `${pScr.x.toFixed(1)}px`;
-        laserEl.style.top = `${pScr.y.toFixed(1)}px`;
-        laserEl.style.width = `${len.toFixed(1)}px`;
-        laserEl.style.transform = `rotate(${ang.toFixed(4)}rad)`;
+        const lCss = `${pScr.x.toFixed(0)},${pScr.y.toFixed(0)},${len.toFixed(0)},${ang.toFixed(3)}`;
+        if (lCss !== lastLaserCss) {
+          lastLaserCss = lCss;
+          laserEl.style.left = `${pScr.x.toFixed(1)}px`;
+          laserEl.style.top = `${pScr.y.toFixed(1)}px`;
+          laserEl.style.width = `${len.toFixed(1)}px`;
+          laserEl.style.transform = `rotate(${ang.toFixed(4)}rad)`;
+        }
         laserEl.classList.toggle('lock', !!lv.target?.alive);
       } else {
         laserEl.style.display = 'none';
@@ -138,9 +150,12 @@
       const wScr = lv.td.screenOf?.(nearPk.x, 1.25, nearPk.z);
       if (wScr && wScr.x > 0 && wScr.x < vw && wScr.y > 0 && wScr.y < vh) {
         const m = WPN_META[nearPk.kind];
-        wpnNearEl.textContent = m.name;
-        wpnNearEl.style.borderColor = m.col;
-        wpnNearEl.style.color = m.col;
+        if (lastWpnText !== m.name) {
+          lastWpnText = m.name;
+          wpnNearEl.textContent = m.name;
+          wpnNearEl.style.borderColor = m.col;
+          wpnNearEl.style.color = m.col;
+        }
         wpnNearEl.style.left = `${wScr.x.toFixed(1)}px`;
         wpnNearEl.style.top = `${(wScr.y - 16).toFixed(1)}px`;
         wpnNearEl.style.display = 'block';
@@ -174,9 +189,13 @@
         const ey = Math.max(66, Math.min(vh - 66, ay));
         objArrowEl.style.left = `${ex.toFixed(0)}px`;
         objArrowEl.style.top = `${ey.toFixed(0)}px`;
-        objArrowEl.style.borderColor = bestMk.col || '#86ffbe';
-        objArrowEl.style.color = bestMk.col || '#86ffbe';
-        objArrowEl.textContent = `➤ ${Math.round(bestMd)}m`;
+        const oTxt = `➤ ${Math.round(bestMd)}m`;
+        if (lastObjText !== oTxt) {
+          lastObjText = oTxt;
+          objArrowEl.style.borderColor = bestMk.col || '#86ffbe';
+          objArrowEl.style.color = bestMk.col || '#86ffbe';
+          objArrowEl.textContent = oTxt;
+        }
         objArrowEl.style.display = 'block';
       } else {
         objArrowEl.style.display = 'none';
@@ -262,8 +281,13 @@
     }, true);
 
     const ensureFsBtn = () => {
-      const hud = document.querySelector('.hud');
-      if (!hud || document.getElementById('hc-touch-fs-btn')) return;
+      if (document.getElementById('hc-touch-fs-btn')) {
+        if (fsBtnTimer) { clearInterval(fsBtnTimer); fsBtnTimer = 0; }
+        return;
+      }
+      if (!cachedHudEl) cachedHudEl = document.querySelector('.hud');
+      const hud = cachedHudEl;
+      if (!hud) return;
       const b = document.createElement('button');
       b.type = 'button';
       b.id = 'hc-touch-fs-btn';
@@ -285,21 +309,24 @@
       }
     };
     ensureFsBtn();
-    setInterval(ensureFsBtn, 1500);
+    if (!document.getElementById('hc-touch-fs-btn')) fsBtnTimer = setInterval(ensureFsBtn, 1500);
   }
 
   // Localize MOVE/AIM virtual joystick labels to PT-BR
   function syncStickLabels() {
     const pt = isPt();
-    const mv = document.querySelector('.deck .wmove span');
-    const am = document.querySelector('.deck .waim span');
-    if (mv) mv.textContent = pt ? 'MOVER' : 'MOVE';
-    if (am) am.textContent = pt ? 'MIRAR' : 'AIM';
+    if (!cachedMoveLbl) cachedMoveLbl = document.querySelector('.deck .wmove span');
+    if (!cachedAimLbl) cachedAimLbl = document.querySelector('.deck .waim span');
+    const mvTxt = pt ? 'MOVER' : 'MOVE';
+    const amTxt = pt ? 'MIRAR' : 'AIM';
+    if (cachedMoveLbl && cachedMoveLbl.textContent !== mvTxt) cachedMoveLbl.textContent = mvTxt;
+    if (cachedAimLbl && cachedAimLbl.textContent !== amTxt) cachedAimLbl.textContent = amTxt;
   }
 
   // Keep .deck visible only during active gameplay on touch devices (no inline display override!)
   function syncDeckVis() {
-    const playing = document.body.classList.contains('touch') && !!document.querySelector('.hud.on');
+    if (!cachedHudEl) cachedHudEl = document.querySelector('.hud');
+    const playing = document.body.classList.contains('touch') && !!cachedHudEl?.classList.contains('on');
     document.body.classList.toggle('hc-playing', playing);
     if (playing) syncStickLabels();
   }

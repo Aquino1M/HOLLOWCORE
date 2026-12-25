@@ -3012,7 +3012,7 @@
     const st = document.createElement('style');
     st.id = 'hc-coop-tab-style';
     st.textContent = `
-      #hc-coop-tab{position:fixed;inset:0;z-index:9500;display:none;align-items:center;justify-content:center;background:rgba(3,9,9,.56);backdrop-filter:blur(5px);pointer-events:none;font-family:'Share Tech Mono',monospace;color:#dff7ee}
+      #hc-coop-tab{position:fixed;inset:0;z-index:9500;display:none;align-items:center;justify-content:center;background:rgba(3,9,9,.86);pointer-events:none;font-family:'Share Tech Mono',monospace;color:#dff7ee}
       #hc-coop-tab.on{display:flex}
       .hc-tab-card{width:min(740px,92vw);background:linear-gradient(180deg,rgba(7,20,18,.96),rgba(4,12,11,.97));border:1px solid rgba(134,255,190,.38);box-shadow:0 18px 60px rgba(0,0,0,.72),inset 0 0 28px rgba(83,238,255,.08);padding:18px 22px;border-radius:6px}
       .hc-tab-hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid rgba(134,255,190,.2);padding-bottom:10px;margin-bottom:12px}

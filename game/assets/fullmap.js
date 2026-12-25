@@ -246,14 +246,19 @@
 
   function setOpen(next) {
     ensureDom();
-    const hudOn = !!document.querySelector('.hud.on');
+    if (!cachedHudEl) cachedHudEl = document.querySelector('.hud');
+    const hudOn = !!cachedHudEl?.classList.contains('on');
     const lv = window.__HC_GAME?.() || window.__hc?.game || null;
     open = !!(next && hudOn && lv?.level);
     overlay.classList.toggle('on', open);
     if (drawTimer) { clearInterval(drawTimer); drawTimer = 0; }
     if (open) {
       drawMap();
-      drawTimer = setInterval(drawMap, 120);
+      drawTimer = setInterval(() => {
+        if (document.hidden) return;
+        if (!cachedHudEl?.classList.contains('on')) { setOpen(false); return; }
+        drawMap();
+      }, 120);
     }
   }
 
@@ -265,9 +270,15 @@
     return window.__HC_KEYS?.get?.()?.map || 'KeyM';
   }
 
+  let cachedHudEl = null;
+  let touchMapBtnTimer = 0;
   function ensureTouchMapBtn() {
-    if (document.getElementById('hc-touch-map-btn')) return;
-    const hud = document.querySelector('.hud');
+    if (document.getElementById('hc-touch-map-btn')) {
+      if (touchMapBtnTimer) { clearInterval(touchMapBtnTimer); touchMapBtnTimer = 0; }
+      return;
+    }
+    if (!cachedHudEl) cachedHudEl = document.querySelector('.hud');
+    const hud = cachedHudEl;
     if (!hud) return;
     const b = document.createElement('button');
     b.type = 'button';
@@ -312,11 +323,6 @@
     }
   });
 
-  // Hide automatically if leaving gameplay
-  setInterval(() => {
-    if (open && !document.querySelector('.hud.on')) setOpen(false);
-  }, 500);
-
   window.__HC_MAP = {
     get open() { return open; },
     openMap: () => setOpen(true),
@@ -325,6 +331,6 @@
     drawMap
   };
 
-  window.addEventListener('DOMContentLoaded', () => { ensureStyles(); setTimeout(ensureTouchMapBtn, 600); });
-  setInterval(ensureTouchMapBtn, 1500);
+  window.addEventListener('DOMContentLoaded', () => { ensureStyles(); ensureTouchMapBtn(); });
+  touchMapBtnTimer = setInterval(ensureTouchMapBtn, 1500);
 })();
