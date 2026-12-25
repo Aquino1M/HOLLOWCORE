@@ -655,31 +655,21 @@
       addBox(headG, 0.16, 0.08, 0.16, 0xb8101f, 0.04, 0.40, -0.04, -0.22, 0, 0.24);
       addBox(headG, 0.095, 0.07, 0.095, 0xa30e1b, 0.10, 0.45, -0.07, -0.28, 0, 0.45);
       addBox(headG, 0.082, 0.082, 0.082, 0xf5f5f5, 0.16, 0.44, -0.09, 0, 0, 0, [0.22, 0.22, 0.24]);
-      // Goku / Super Saiyan blazing 360° golden ki aura flames wrapping the entire character
-      for (let i = 0; i < 12; i++) {
-        const ang = (i / 12) * Math.PI * 2;
-        const r = 0.36 + (i % 2) * 0.09;
-        const h = (i % 3 === 0) ? 1.18 : (i % 2 === 0 ? 0.96 : 0.78);
-        const col = i % 3 === 0 ? 0xfff3a8 : (i % 2 === 0 ? 0xffd24d : 0xffae24);
-        const glow = i % 3 === 0 ? [2.6, 2.35, 1.05] : [2.5, 1.85, 0.35];
-        addPart(
-          chestG,
-          makeTaperedBlade(0.115, 0.012, h, 0.025),
-          col,
-          Math.cos(ang) * r,
-          -0.22 + h * 0.42,
-          Math.sin(ang) * r,
-          Math.sin(ang) * 0.14,
-          -ang + Math.PI / 2,
-          Math.cos(ang) * -0.14,
-          glow,
-          i % 3 === 0 ? 0.58 : 0.42
-        );
-      }
-      // Subtle lower golden energy ring around feet/legs
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2;
-        addBox(chestG, 0.22, 0.024, 0.032, 0xffd24d, Math.cos(ang) * 0.48, -0.58, Math.sin(ang) * 0.48, 0, -ang + Math.PI / 2, 0, [2.4, 1.8, 0.32], 0.55);
+      // Goku / Super Saiyan blazing 360° golden ki aura (lightweight: 6 wide tapered flame blades + shared mat cache)
+      const auraMats = [0xfff3a8, 0xffd24d].map((c, idx) => new Mat({
+        color: c,
+        transparent: true,
+        opacity: idx === 0 ? 0.56 : 0.42,
+        blending: 2,
+        depthWrite: false
+      }));
+      const bladeGeo = makeTaperedBlade(0.18, 0.018, 1.08, 0.028);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const m = new Mesh(bladeGeo, auraMats[i & 1]);
+        m.position.set(Math.cos(ang) * 0.36, 0.24, Math.sin(ang) * 0.36);
+        m.rotation.set(Math.sin(ang) * 0.14, -ang + Math.PI / 2, Math.cos(ang) * -0.14);
+        chestG.add(m);
       }
       // Fluffy white fur coat collar & gold waist buckle
       addBox(chestG, 0.27, 0.055, 0.21, 0xf0eee9, 0, 0.30, 0.0, 0, 0, 0, [0.1, 0.1, 0.12]);

@@ -69,8 +69,14 @@
 
   function updateHudPolish() {
     if (document.hidden) return;
-    ensureEls();
     const hudOn = !!document.querySelector('.hud.on');
+    if (!hudOn) {
+      if (laserEl && laserEl.style.display !== 'none') laserEl.style.display = 'none';
+      if (objArrowEl && objArrowEl.style.display !== 'none') objArrowEl.style.display = 'none';
+      if (wpnNearEl && wpnNearEl.style.display !== 'none') wpnNearEl.style.display = 'none';
+      return;
+    }
+    ensureEls();
     const lv = window.__HC_GAME?.() || null;
 
     if (!hudOn || !lv?.player?.alive || lv.mode !== 'play' || !lv.td) {
@@ -101,28 +107,22 @@
         lv.fx.dust?.(p.x + perpX, p.z + perpZ, 2, 0.22, 0.45, 0, 0);
         lv.fx.sparks?.(p.x + perpX, 0.06, p.z + perpZ, 0, 0.35, 0, 2, 1.3, 0.65, [2.1, 2.25, 2.5]);
       }
-      if (snowAuraT >= 0.10) {
+      if (snowAuraT >= 0.22) {
         snowAuraT = 0;
-        // Fast rising Goku / Super Saiyan golden ki sparks swirling around the body
-        for (let k = 0; k < 2; k++) {
-          const a = Math.random() * Math.PI * 2;
-          const r = 0.28 + Math.random() * 0.28;
-          lv.fx.sparks?.(
-            p.x + Math.cos(a) * r,
-            0.18 + Math.random() * 0.9,
-            p.z + Math.sin(a) * r,
-            Math.cos(a) * 0.25,
-            2.2 + Math.random() * 1.1,
-            Math.sin(a) * 0.25,
-            1,
-            2.6,
-            0.85,
-            k === 0 ? [2.6, 2.15, 0.55] : [2.6, 1.65, 0.22]
-          );
-        }
-        if (Math.random() < 0.32) {
-          lv.fx.flash?.(p.x, 0.55, p.z, 1.45, 1.05, 0.22, 2.6, 0.16);
-        }
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.30 + Math.random() * 0.22;
+        lv.fx.sparks?.(
+          p.x + Math.cos(a) * r,
+          0.22 + Math.random() * 0.85,
+          p.z + Math.sin(a) * r,
+          Math.cos(a) * 0.2,
+          2.2 + Math.random() * 0.9,
+          Math.sin(a) * 0.2,
+          1,
+          2.4,
+          0.8,
+          [2.5, 2.0, 0.45]
+        );
       }
     }
 
@@ -351,7 +351,7 @@
         if (attach()) clearInterval(retry);
       }, 300);
     }
-    if (!uiTimer) uiTimer = setInterval(updateHudPolish, 50); // 20 Hz crisp & ultra-light
+    if (!uiTimer) uiTimer = setInterval(updateHudPolish, 90); // ~11 Hz crisp & zero-freeze
   }
 
   window.__HC_POLISH = { update: updateHudPolish };
