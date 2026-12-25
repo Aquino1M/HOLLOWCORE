@@ -1186,7 +1186,7 @@
       return { added: 0, totalBanked: runBankedCredits, credits: state.credits };
     }
     const targetBank = fl * 20 + Math.round(fl * (fl - 1) * 2) + Math.floor(sc / 600);
-    const delta = Math.max(10, targetBank - runBankedCredits);
+    const delta = Math.max(10, Math.round((targetBank - runBankedCredits) * (getActiveSkin().crMult || 1)));
     runBankedFloor = fl;
     runBankedCredits += delta;
     state.credits += delta;
