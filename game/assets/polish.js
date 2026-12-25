@@ -269,7 +269,8 @@
   }
 
   function isMobileLike() {
-    return matchMedia('(pointer: coarse)').matches || document.body.classList.contains('touch') || Math.min(window.innerWidth, window.innerHeight) <= 900;
+    // Strictly real touch/mobile devices — PC players toggle fullscreen in Settings
+    return matchMedia('(pointer: coarse)').matches || document.body.classList.contains('touch');
   }
 
   function wireMobileFullscreen() {
