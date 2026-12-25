@@ -314,6 +314,12 @@
   }
 
   function attachScreenObservers() {
+    if (XMAS_MODE) {
+      const ld = document.getElementById('loading');
+      if (ld) {
+        ld.style.background = "linear-gradient(180deg,rgba(2,8,9,.08) 0%,rgba(2,8,9,.16) 66%,rgba(2,8,9,.82) 100%),url('./assets/ui/loading_christmas_2026.jpg') center/cover no-repeat";
+      }
+    }
     const targets = ['#title', '#loading'].map((s) => document.querySelector(s)).filter(Boolean);
     if (targets.length < 2) {
       setTimeout(attachScreenObservers, 250);
