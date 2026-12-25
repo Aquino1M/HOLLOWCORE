@@ -101,10 +101,28 @@
         lv.fx.dust?.(p.x + perpX, p.z + perpZ, 2, 0.22, 0.45, 0, 0);
         lv.fx.sparks?.(p.x + perpX, 0.06, p.z + perpZ, 0, 0.35, 0, 2, 1.3, 0.65, [2.1, 2.25, 2.5]);
       }
-      if (snowAuraT >= 0.32) {
+      if (snowAuraT >= 0.10) {
         snowAuraT = 0;
-        const a = Math.random() * Math.PI * 2;
-        lv.fx.sparks?.(p.x + Math.cos(a) * 0.42, 0.7 + Math.random() * 0.85, p.z + Math.sin(a) * 0.42, 0, 0.65, 0, 1, 1.4, 0.7, [2.4, 1.85, 0.42]);
+        // Fast rising Goku / Super Saiyan golden ki sparks swirling around the body
+        for (let k = 0; k < 2; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 0.28 + Math.random() * 0.28;
+          lv.fx.sparks?.(
+            p.x + Math.cos(a) * r,
+            0.18 + Math.random() * 0.9,
+            p.z + Math.sin(a) * r,
+            Math.cos(a) * 0.25,
+            2.2 + Math.random() * 1.1,
+            Math.sin(a) * 0.25,
+            1,
+            2.6,
+            0.85,
+            k === 0 ? [2.6, 2.15, 0.55] : [2.6, 1.65, 0.22]
+          );
+        }
+        if (Math.random() < 0.32) {
+          lv.fx.flash?.(p.x, 0.55, p.z, 1.45, 1.05, 0.22, 2.6, 0.16);
+        }
       }
     }
 

@@ -655,10 +655,31 @@
       addBox(headG, 0.16, 0.08, 0.16, 0xb8101f, 0.04, 0.40, -0.04, -0.22, 0, 0.24);
       addBox(headG, 0.095, 0.07, 0.095, 0xa30e1b, 0.10, 0.45, -0.07, -0.28, 0, 0.45);
       addBox(headG, 0.082, 0.082, 0.082, 0xf5f5f5, 0.16, 0.44, -0.09, 0, 0, 0, [0.22, 0.22, 0.24]);
-      // Golden Legendary Halo / Aura Ring behind head & shoulders
+      // Goku / Super Saiyan blazing 360° golden ki aura flames wrapping the entire character
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const r = 0.36 + (i % 2) * 0.09;
+        const h = (i % 3 === 0) ? 1.18 : (i % 2 === 0 ? 0.96 : 0.78);
+        const col = i % 3 === 0 ? 0xfff3a8 : (i % 2 === 0 ? 0xffd24d : 0xffae24);
+        const glow = i % 3 === 0 ? [2.6, 2.35, 1.05] : [2.5, 1.85, 0.35];
+        addPart(
+          chestG,
+          makeTaperedBlade(0.115, 0.012, h, 0.025),
+          col,
+          Math.cos(ang) * r,
+          -0.22 + h * 0.42,
+          Math.sin(ang) * r,
+          Math.sin(ang) * 0.14,
+          -ang + Math.PI / 2,
+          Math.cos(ang) * -0.14,
+          glow,
+          i % 3 === 0 ? 0.58 : 0.42
+        );
+      }
+      // Subtle lower golden energy ring around feet/legs
       for (let i = 0; i < 8; i++) {
         const ang = (i / 8) * Math.PI * 2;
-        addBox(headG, 0.065, 0.018, 0.018, 0xffd24d, Math.cos(ang) * 0.24, 0.32 + Math.sin(ang) * 0.24, -0.14, 0, 0, ang + Math.PI / 2, [2.2, 1.75, 0.38], 0.85);
+        addBox(chestG, 0.22, 0.024, 0.032, 0xffd24d, Math.cos(ang) * 0.48, -0.58, Math.sin(ang) * 0.48, 0, -ang + Math.PI / 2, 0, [2.4, 1.8, 0.32], 0.55);
       }
       // Fluffy white fur coat collar & gold waist buckle
       addBox(chestG, 0.27, 0.055, 0.21, 0xf0eee9, 0, 0.30, 0.0, 0, 0, 0, [0.1, 0.1, 0.12]);
