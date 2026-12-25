@@ -393,8 +393,9 @@ body.touch .cross i:nth-child(4){width:10px;height:2.5px;top:-1.25px;left:1px}
   body.upright{--deck:300px;--ring:142px;--rx:116px;--ry:110px;--roll:78px;--spell:62px;--roll-x:210px;--roll-y:28px;--arc-x:184px;--arc-y:126px;--flare-x:108px;--flare-y:168px;--od-x:28px;--od-y:168px;--armsW:196px}
 }
 
-/* PWA Install button highlight */
-#title .menu .hc-install-btn{border-color:rgba(134,255,190,.68);background:rgba(134,255,190,.12)}
+/* PWA Install compact button inside top-right bar beside PT/EN */
+#title .lang-quick .hc-install-top{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.14em;padding:5px 10px;border:0;border-right:1px solid var(--gline);background:rgba(134,255,190,.12);color:#86ffbe;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+#title .lang-quick .hc-install-top:hover{background:#86ffbe;color:#041010}
 
 /* Rotate-to-landscape overlay (mobile portrait only) */
 #hc-rotate-lock{position:fixed;inset:0;z-index:9998;display:none;align-items:center;justify-content:center;padding:24px;background:rgba(2,8,9,.96);color:#e8fff4;font-family:var(--mono,monospace);text-align:center}

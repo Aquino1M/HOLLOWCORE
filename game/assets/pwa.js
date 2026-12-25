@@ -104,8 +104,8 @@
   }
 
   function syncInstallBtn() {
-    const menu = document.querySelector('#title .menu');
-    if (!menu) return;
+    const langBar = document.querySelector('#title .lang-quick');
+    if (!langBar) return;
     if (isStandalone()) {
       if (installBtn) installBtn.style.display = 'none';
       return;
@@ -113,17 +113,17 @@
     if (!installBtn) {
       installBtn = document.createElement('button');
       installBtn.type = 'button';
-      installBtn.className = 'btn hc-install-btn';
+      installBtn.className = 'hc-install-top';
       installBtn.dataset.act = 'install';
-      installBtn.innerHTML = `<span>${isPt() ? '📲 INSTALAR APP' : '📲 INSTALL APP'}</span><i></i>`;
+      installBtn.title = isPt() ? 'Instalar app (sem barra de URL)' : 'Install app (fullscreen)';
+      installBtn.textContent = isPt() ? '⬇ INSTALAR' : '⬇ INSTALL';
       installBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         triggerInstall();
       });
-      menu.appendChild(installBtn);
+      langBar.insertBefore(installBtn, langBar.firstChild);
     }
-    const sp = installBtn.querySelector('span');
-    if (sp) sp.textContent = isPt() ? '📲 INSTALAR APP' : '📲 INSTALL APP';
+    installBtn.textContent = isPt() ? '⬇ INSTALAR' : '⬇ INSTALL';
     installBtn.style.display = '';
   }
 
